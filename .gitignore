@@ -1,0 +1,29 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+data/input/*
+data/transcripts/*
+data/audio/*
+data/decks/*
+data/tmp/*
+!data/**/.gitkeep
+
+# Caches y archivos del sistema
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+.DS_Store
+Thumbs.db
+.idea/
+Claude outputs/
+
+# Secrets and generated media (never commit)
+.env.*
+!.env.example
+*.apkg
+*.mp3
+*.wav
+
+# Archivos movidos para borrar a mano (EasyOCR quitado del negocio)
+_to_delete/
