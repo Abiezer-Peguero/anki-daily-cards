@@ -65,3 +65,5 @@ line-length = 100
 [tool.pytest.ini_options]
 # Solo tests/: asi pytest no entra a _to_delete/ ni a otras carpetas auxiliares.
 testpaths = ["tests"]
+# La raiz en el path: asi los tests pueden importar el paquete `service` (no esta instalado en el entorno).
+pythonpath = ["."]

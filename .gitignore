@@ -7,6 +7,7 @@ data/transcripts/*
 data/audio/*
 data/decks/*
 data/tmp/*
+data/jobs/*
 !data/**/.gitkeep
 
 # Caches y archivos del sistema
