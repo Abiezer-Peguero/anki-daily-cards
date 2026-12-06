@@ -58,16 +58,73 @@ def pcm_to_mp3(samples, out_path: Path) -> None:
     part.replace(out_path)
 
 
+KOKORO_REPO = "hexgrad/Kokoro-82M"
+KOKORO_MODEL_FILE = "kokoro-v1_0.pth"  # el que kokoro 0.9.4 baja para este repo (KModel.MODEL_NAMES)
+
+
+def kokoro_required_files(voice: str) -> list[str]:
+    """Archivos que Kokoro necesita del repo: config, pesos del modelo y un .pt por cada voz.
+    `voice` puede ser una mezcla separada por comas (ej. 'af_heart,af_bella')."""
+    return ["config.json", KOKORO_MODEL_FILE, *[f"voices/{v.strip()}.pt" for v in voice.split(",")]]
+
+
+def resolve_kokoro_files(voice: str, repo_id: str = KOKORO_REPO, download: Callable | None = None) -> dict[str, str] | None:
+    """Rutas en disco de los archivos de Kokoro, sin tocar la red. None si falta alguno."""
+    from huggingface_hub.errors import LocalEntryNotFoundError
+
+    if download is None:
+        from huggingface_hub import hf_hub_download as download
+    paths: dict[str, str] = {}
+    for filename in kokoro_required_files(voice):
+        try:
+            paths[filename] = download(repo_id=repo_id, filename=filename, local_files_only=True)
+        except LocalEntryNotFoundError:
+            return None
+    return paths
+
+
+def load_kokoro(pipeline_cls, model_cls, voice: str, lang: str, *, repo_id: str = KOKORO_REPO,
+                download: Callable | None = None, load_pack: Callable | None = None, device: str | None = None):
+    """Carga Kokoro desde el disco; solo usa la red si falta algun archivo (misma idea que load_whisper_model).
+
+    Con solo el nombre del repo, kokoro llama a hf_hub_download, que siempre consulta Hugging Face y puede
+    quedarse colgado con la red lenta. Aqui se buscan primero los archivos en la cache local; si estan todos,
+    se construye el modelo con esas rutas (sin red) y las voces se precargan en `pipe.voices`, el cache que
+    kokoro 0.9.4 revisa antes de descargar. Si falta alguno, se usa el camino normal (descarga unica).
+    """
+    paths = resolve_kokoro_files(voice, repo_id, download)
+    if paths is None:
+        print("Kokoro: faltan archivos en disco; descargandolos de Hugging Face (una sola vez) ...")
+        return pipeline_cls(lang_code=lang, repo_id=repo_id)
+
+    if device is None:
+        import torch
+
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+    if load_pack is None:
+        import torch
+
+        def load_pack(path):
+            return torch.load(path, weights_only=True)
+
+    model = model_cls(repo_id=repo_id, config=paths["config.json"], model=paths[KOKORO_MODEL_FILE])
+    pipe = pipeline_cls(lang_code=lang, repo_id=repo_id, model=model.to(device).eval())
+    for name in (v.strip() for v in voice.split(",")):
+        pipe.voices[name] = load_pack(paths[f"voices/{name}.pt"])
+    return pipe
+
+
 class KokoroSynth:
     def __init__(self, voice: str = config.KOKORO_VOICE, speed: float = config.KOKORO_SPEED,
                  lang: str = config.KOKORO_LANG) -> None:
         warnings.filterwarnings("ignore", category=FutureWarning)
         warnings.filterwarnings("ignore", message=".*dropout option adds dropout.*")
         from kokoro import KPipeline
+        from kokoro.model import KModel
 
         self.voice = voice
         self.speed = speed
-        self.pipe = KPipeline(lang_code=lang, repo_id="hexgrad/Kokoro-82M")
+        self.pipe = load_kokoro(KPipeline, KModel, voice, lang)
 
     def synth(self, text: str):
         import numpy as np
