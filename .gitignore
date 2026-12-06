@@ -17,6 +17,7 @@ data/jobs/*
 .DS_Store
 Thumbs.db
 .idea/
+.vscode/
 Claude outputs/
 
 # Secrets and generated media (never commit)
