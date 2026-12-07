@@ -77,6 +77,45 @@ def log_tail(log_path: Path, lines: int = 15) -> str:
 
 StageRunner = Callable[[list[str], Path, int], int]
 
+TRANSCRIPT_NAME = "transcripcion.txt"
+
+
+def transcribe_command(audio: Path, out_dir: Path, language: str) -> list[str]:
+    """La etapa de transcripcion, como proceso aparte (carga Whisper, transcribe y libera la VRAM al salir)."""
+    return [sys.executable, str(SCRIPTS / "01_transcribe.py"), str(audio), "--out-dir", str(out_dir),
+            "--language", language]
+
+
+def transcribir_runner(job: Job, store: JobStore, stage_runner: StageRunner = run_stage) -> str:
+    """Transcribe el audio subido. Devuelve el nombre del .txt dentro de la carpeta del trabajo.
+
+    El audio original se borra siempre al terminar (bien o mal): es privado y ya no hace falta.
+    """
+    folder = store.job_dir(job.job_id)
+    log = folder / "log.txt"
+    if not job.input_file:
+        raise JobError("El trabajo no tiene archivo de entrada.")
+    audio = folder / job.input_file
+    try:
+        if not audio.is_file():
+            raise JobError("El archivo de entrada ya no existe.")
+        code = stage_runner(transcribe_command(audio, folder, job.language or config.WHISPER_LANGUAGE or "auto"),
+                            log, settings.stage_timeout_s())
+        if code != 0:
+            raise JobError(f"La etapa 'transcribir' fallo (codigo {code}).")
+        produced = folder / f"{audio.stem}.txt"
+        if not produced.is_file():
+            raise JobError("La etapa 'transcribir' termino sin generar la transcripcion.")
+        text = produced.read_text(encoding="utf-8")  # al leer, \r\n pasa a \n
+        if not text.strip():
+            raise JobError("No se detecto voz en el audio: la transcripcion quedo vacia.")
+        result = folder / TRANSCRIPT_NAME
+        result.write_text(text, encoding="utf-8", newline="\n")  # siempre \n, tambien en Windows
+        produced.unlink()
+        return result.name
+    finally:
+        audio.unlink(missing_ok=True)
+
 
 def armar_runner(job: Job, store: JobStore, stage_runner: StageRunner = run_stage) -> str:
     """Genera los audios (Kokoro) y arma el .apkg. Devuelve el nombre del .apkg dentro de la carpeta del trabajo."""

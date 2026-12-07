@@ -17,6 +17,7 @@ Licenses were read from each package's installed metadata or from the official m
 | FastAPI | Local API | MIT |
 | uvicorn | ASGI server | BSD-3-Clause |
 | httpx | HTTP client | BSD-3-Clause |
+| python-multipart | Parses file uploads for the API | Apache-2.0 |
 | psycopg | PostgreSQL client | LGPL-3.0-only |
 | PyTorch | Deep learning runtime | Apache-2.0, BSD and MIT components |
 | soundfile, python-dotenv | Audio I/O, `.env` loading | BSD-3-Clause |

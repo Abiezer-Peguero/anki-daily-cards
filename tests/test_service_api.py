@@ -18,6 +18,14 @@ def ok_runner(job, store):
     return "mazo.apkg"
 
 
+def transcribe_runner(job, store):
+    folder = store.job_dir(job.job_id)
+    assert (folder / job.input_file).read_bytes() == b"BYTES-DE-AUDIO"  # llego completo
+    (folder / "transcripcion.txt").write_bytes(b"Hello there.\n")  # bytes: igual en Windows y Linux
+    (folder / job.input_file).unlink()
+    return "transcripcion.txt"
+
+
 def failing_runner(job, store):
     (store.job_dir(job.job_id) / "log.txt").write_text("linea 1\nExplotó la etapa\n", encoding="utf-8")
     raise JobError("La etapa 'audios' fallo (codigo 1).")
@@ -33,7 +41,8 @@ def make_client(tmp_path):
     clients = []
 
     def factory(runner=ok_runner, start_worker=True):
-        app = create_app(store=JobStore(tmp_path / "jobs"), runners={"armar": runner}, start_worker=start_worker)
+        app = create_app(store=JobStore(tmp_path / "jobs"),
+                         runners={"armar": runner, "transcribir": transcribe_runner}, start_worker=start_worker)
         client = TestClient(app)
         client.__enter__()  # arranca el lifespan (y el worker)
         clients.append(client)
@@ -127,3 +136,87 @@ def test_unknown_and_malformed_ids_are_404(make_client):
     assert c.get("/jobs/job_000000000000", headers=HEADERS).status_code == 404
     assert c.get("/jobs/..%2F..%2Fsecreto", headers=HEADERS).status_code == 404
     assert c.get("/jobs/job_000000000000/result", headers=HEADERS).status_code == 404
+
+
+# ---------------- transcribir ----------------
+
+AUDIO = {"file": ("clase.mp3", b"BYTES-DE-AUDIO", "audio/mpeg")}
+
+
+def jobs_on_disk(tmp_path):
+    return list((tmp_path / "jobs").iterdir())
+
+
+def test_transcribir_requires_the_api_key_before_reading_the_upload(make_client, tmp_path):
+    c = make_client()
+    assert c.post("/jobs/transcribir", files=AUDIO).status_code == 401
+    assert c.post("/jobs/transcribir", files=AUDIO, headers={"X-API-Key": "otra"}).status_code == 401
+    assert jobs_on_disk(tmp_path) == []
+
+
+def test_transcribir_full_flow_upload_poll_and_download(make_client):
+    c = make_client()
+    r = c.post("/jobs/transcribir", files=AUDIO, data={"language": "en", "client_ref": "alumno_7"}, headers=HEADERS)
+    assert r.status_code == 202
+    accepted = r.json()
+    assert r.headers["location"] == f"/jobs/{accepted['job_id']}"
+
+    body = wait_for(c, accepted["job_id"], {"succeeded", "failed"})
+    assert body["status"] == "succeeded", body
+    assert body["client_ref"] == "alumno_7" and body["language"] == "en"
+
+    res = c.get(body["result_url"], headers=HEADERS)
+    assert res.status_code == 200 and res.text == "Hello there.\n"
+    assert res.headers["content-type"].startswith("text/plain")
+    assert f"transcripcion_{accepted['job_id']}.txt" in res.headers["content-disposition"]
+
+
+def test_transcribir_stores_the_upload_under_a_fixed_name_never_the_client_filename(make_client, tmp_path):
+    c = make_client(start_worker=False)
+    evil = {"file": ("../../etc/pasaporte.MP3", b"BYTES-DE-AUDIO", "audio/mpeg")}
+    job_id = c.post("/jobs/transcribir", files=evil, headers=HEADERS).json()["job_id"]
+    names = sorted(p.name for p in (tmp_path / "jobs" / job_id).iterdir())
+    assert names == ["entrada.mp3", "job.json"]  # extension en minusculas, nombre fijo
+
+
+@pytest.mark.parametrize("files,data,detail", [
+    ({"file": ("nota.txt", b"hola", "text/plain")}, {}, "Extension no permitida"),
+    ({"file": ("sin_extension", b"hola", "audio/mpeg")}, {}, "sin extension"),
+    ({"file": ("clase.mp3", b"", "audio/mpeg")}, {}, "vacio"),
+    ({"otro": ("clase.mp3", b"hola", "audio/mpeg")}, {}, "Falta el archivo"),
+    ({"file": ("clase.mp3", b"hola", "audio/mpeg")}, {"language": "ingles!"}, "language"),
+    ({"file": ("clase.mp3", b"hola", "audio/mpeg")}, {"client_ref": "con espacios"}, "client_ref"),
+])
+def test_transcribir_invalid_uploads_are_422_and_leave_nothing_behind(make_client, tmp_path, files, data, detail):
+    r = make_client().post("/jobs/transcribir", files=files, data=data, headers=HEADERS)
+    assert r.status_code == 422
+    assert detail in r.json()["detail"]
+    assert jobs_on_disk(tmp_path) == []
+
+
+def test_transcribir_without_multipart_body_is_422(make_client, tmp_path):
+    r = make_client().post("/jobs/transcribir", json={"file": "x"}, headers=HEADERS)
+    assert r.status_code == 422 and jobs_on_disk(tmp_path) == []
+
+
+def test_transcribir_rejects_files_over_the_limit(make_client, tmp_path, monkeypatch):
+    monkeypatch.setenv("MAX_UPLOAD_MB", "1")
+    c = make_client()
+    # Muy grande: se rechaza por Content-Length, sin leerlo
+    big = {"file": ("clase.mp3", b"0" * (2 * 1024 * 1024), "audio/mpeg")}
+    assert c.post("/jobs/transcribir", files=big, headers=HEADERS).status_code == 413
+    # Apenas pasado del limite: se detecta mientras se guarda, y se borra lo guardado
+    just_over = {"file": ("clase.mp3", b"0" * (1024 * 1024 + 100), "audio/mpeg")}
+    assert c.post("/jobs/transcribir", files=just_over, headers=HEADERS).status_code == 413
+    assert jobs_on_disk(tmp_path) == []
+    # Justo en el limite si pasa
+    ok = {"file": ("clase.mp3", b"0" * 1024 * 1024, "audio/mpeg")}
+    assert c.post("/jobs/transcribir", files=ok, headers=HEADERS).status_code == 202
+
+
+def test_armar_result_keeps_its_apkg_download_name(make_client):
+    c = make_client()
+    job_id = c.post("/jobs/armar", json=GOOD, headers=HEADERS).json()["job_id"]
+    wait_for(c, job_id, {"succeeded"})
+    res = c.get(f"/jobs/{job_id}/result", headers=HEADERS)
+    assert f"mazo_{job_id}.apkg" in res.headers["content-disposition"]

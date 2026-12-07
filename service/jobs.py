@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import threading
 import uuid
 from dataclasses import asdict, dataclass, field, replace
@@ -39,6 +40,8 @@ class Job:
     deck: str | None = None
     n_sentences: int | None = None
     client_ref: str | None = None
+    language: str | None = None
+    input_file: str | None = None  # archivo subido, dentro de la carpeta del trabajo
     created_at: str = field(default_factory=utcnow_iso)
     started_at: str | None = None
     finished_at: str | None = None
@@ -62,10 +65,12 @@ class JobStore:
 
     # ---- altas, consultas y cambios ----
     def create(self, kind: str, *, deck: str | None = None, n_sentences: int | None = None,
-               client_ref: str | None = None) -> Job:
+               client_ref: str | None = None, language: str | None = None,
+               input_file: str | None = None) -> Job:
         with self._lock:
             job = Job(job_id="job_" + uuid.uuid4().hex[:12], kind=kind, deck=deck,
-                      n_sentences=n_sentences, client_ref=client_ref)
+                      n_sentences=n_sentences, client_ref=client_ref, language=language,
+                      input_file=input_file)
             self.job_dir(job.job_id).mkdir(parents=True, exist_ok=False)
             self._jobs[job.job_id] = job
             self._write(job)
@@ -77,6 +82,12 @@ class JobStore:
         with self._lock:
             job = self._jobs.get(job_id)
             return replace(job) if job else None
+
+    def discard(self, job_id: str) -> None:
+        """Borra un trabajo que nunca llego a la cola (por ejemplo, una subida rechazada): memoria y carpeta."""
+        with self._lock:
+            self._jobs.pop(job_id, None)
+            shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
 
     def update(self, job_id: str, **changes) -> Job:
         with self._lock:
@@ -108,5 +119,7 @@ class JobStore:
                 job.status = FAILED
                 job.error = "Interrumpido: el servicio se reinicio antes de que el trabajo terminara."
                 job.finished_at = utcnow_iso()
+                if job.input_file:  # el audio subido es privado: no se deja huerfano
+                    (child / job.input_file).unlink(missing_ok=True)
                 self._write(job)
             self._jobs[job.job_id] = job

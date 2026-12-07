@@ -104,3 +104,85 @@ def test_log_tail_returns_only_the_last_lines(tmp_path):
     tail = pipeline.log_tail(log, lines=5).splitlines()
     assert tail == [f"linea {i}" for i in range(35, 40)]
     assert pipeline.log_tail(tmp_path / "no_existe.txt") == ""
+
+
+# ---------------- transcribir ----------------
+
+def make_transcribe_job(tmp_path, language="en"):
+    store = JobStore(tmp_path)
+    job = store.create("transcribir", language=language, input_file="entrada.mp3")
+    audio = store.job_dir(job.job_id) / "entrada.mp3"
+    audio.write_bytes(b"audio de prueba")
+    return store, job, audio
+
+
+def test_transcribe_command_runs_the_whisper_script_as_its_own_process(tmp_path):
+    cmd = pipeline.transcribe_command(tmp_path / "entrada.mp3", tmp_path, "es")
+    assert cmd[0] == sys.executable and cmd[1].endswith("01_transcribe.py")
+    assert cmd[cmd.index("--out-dir") + 1] == str(tmp_path)
+    assert cmd[cmd.index("--language") + 1] == "es"
+
+
+def test_transcribir_runner_success_renames_result_and_deletes_the_audio(tmp_path):
+    store, job, audio = make_transcribe_job(tmp_path)
+    folder = store.job_dir(job.job_id)
+    seen = {}
+
+    def fake_stage(cmd, log_path, timeout_s):
+        seen["language"] = cmd[cmd.index("--language") + 1]
+        assert audio.exists()  # durante la etapa el audio sigue ahi
+        (folder / "entrada.txt").write_text("Hello there.\nHow are you?\n", encoding="utf-8")
+        (folder / "entrada.timestamps.txt").write_text("[00:00] Hello there.\n", encoding="utf-8")
+        return 0
+
+    assert pipeline.transcribir_runner(job, store, stage_runner=fake_stage) == "transcripcion.txt"
+    assert seen["language"] == "en"
+    assert (folder / "transcripcion.txt").read_text(encoding="utf-8").startswith("Hello there.")
+    assert not (folder / "entrada.txt").exists()
+    assert not audio.exists()  # P24: el audio original se borra
+
+
+def test_transcribir_runner_always_delivers_lf_line_endings(tmp_path):
+    store, job, audio = make_transcribe_job(tmp_path)
+    folder = store.job_dir(job.job_id)
+
+    def windows_stage(cmd, log_path, timeout_s):
+        (folder / "entrada.txt").write_bytes(b"Hello there.\r\nHow are you?\r\n")  # como lo escribe Windows
+        return 0
+
+    name = pipeline.transcribir_runner(job, store, stage_runner=windows_stage)
+    assert (folder / name).read_bytes() == b"Hello there.\nHow are you?\n"
+
+
+def test_transcribir_runner_deletes_the_audio_even_when_the_stage_fails(tmp_path):
+    store, job, audio = make_transcribe_job(tmp_path)
+    with pytest.raises(JobError, match="'transcribir' fallo"):
+        pipeline.transcribir_runner(job, store, stage_runner=lambda cmd, log, t: 1)
+    assert not audio.exists()
+
+
+def test_transcribir_runner_rejects_an_empty_transcript(tmp_path):
+    store, job, audio = make_transcribe_job(tmp_path)
+    folder = store.job_dir(job.job_id)
+
+    def silent_stage(cmd, log_path, timeout_s):
+        (folder / "entrada.txt").write_text("\n", encoding="utf-8")  # audio sin voz
+        return 0
+
+    with pytest.raises(JobError, match="No se detecto voz"):
+        pipeline.transcribir_runner(job, store, stage_runner=silent_stage)
+    assert not audio.exists()
+
+
+def test_transcribir_runner_fails_if_no_transcript_file_appears(tmp_path):
+    store, job, audio = make_transcribe_job(tmp_path)
+    with pytest.raises(JobError, match="sin generar la transcripcion"):
+        pipeline.transcribir_runner(job, store, stage_runner=lambda cmd, log, t: 0)
+    assert not audio.exists()
+
+
+def test_transcribir_runner_needs_an_input_file(tmp_path):
+    store = JobStore(tmp_path)
+    job = store.create("transcribir")
+    with pytest.raises(JobError, match="no tiene archivo de entrada"):
+        pipeline.transcribir_runner(job, store, stage_runner=lambda cmd, log, t: 0)

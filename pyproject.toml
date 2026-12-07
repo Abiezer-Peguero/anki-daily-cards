@@ -28,7 +28,7 @@ dependencies = [
 [dependency-groups]
 dev = ["pytest", "ruff", "pip"]
 # Servicio del negocio: FastAPI (API local que llama n8n), Postgres y cliente HTTP. Se instalan por defecto (ver default-groups).
-business = ["psycopg[binary]", "fastapi", "uvicorn[standard]", "httpx"]
+business = ["psycopg[binary]", "fastapi", "uvicorn[standard]", "httpx", "python-multipart"]
 
 [build-system]
 requires = ["hatchling"]

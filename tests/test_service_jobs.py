@@ -140,3 +140,37 @@ def test_only_one_job_runs_at_a_time_and_in_order(tmp_path):
         worker.stop()
     assert state["max"] == 1
     assert state["order"] == ids
+
+
+def test_discard_removes_job_from_memory_and_disk(tmp_path):
+    store = JobStore(tmp_path)
+    job = store.create("transcribir", input_file="entrada.mp3")
+    (store.job_dir(job.job_id) / "entrada.mp3").write_bytes(b"x")
+    store.discard(job.job_id)
+    assert store.get(job.job_id) is None
+    assert not store.job_dir(job.job_id).exists()
+    assert not any(tmp_path.iterdir())
+
+
+def test_reload_deletes_the_uploaded_audio_of_interrupted_jobs(tmp_path):
+    store = JobStore(tmp_path)
+    job = store.create("transcribir", language="en", input_file="entrada.mp3")
+    audio = store.job_dir(job.job_id) / "entrada.mp3"
+    audio.write_bytes(b"audio privado")
+    store.update(job.job_id, status=RUNNING)
+
+    again = JobStore(tmp_path)
+    assert again.get(job.job_id).status == FAILED
+    assert not audio.exists()  # no queda audio huerfano
+
+
+def test_job_json_from_older_versions_still_loads(tmp_path):
+    import json
+
+    store = JobStore(tmp_path)
+    job = store.create("armar", deck="aula")
+    meta = store.job_dir(job.job_id) / "job.json"
+    data = json.loads(meta.read_text(encoding="utf-8"))
+    data.pop("language"), data.pop("input_file")  # como lo escribio el hito 1
+    meta.write_text(json.dumps(data), encoding="utf-8")
+    assert JobStore(tmp_path).get(job.job_id).language is None

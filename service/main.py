@@ -7,23 +7,37 @@ Documentacion interactiva: http://127.0.0.1:8000/docs
 Endpoints:
     GET  /health                 abierto, no toca la GPU
     POST /jobs/armar             (X-API-Key) oraciones -> audios -> mazo .apkg. Responde 202 + job_id
+    POST /jobs/transcribir       (X-API-Key) sube un audio/video (multipart, campo 'file') -> transcripcion .txt
     GET  /jobs/{job_id}          (X-API-Key) estado del trabajo
-    GET  /jobs/{job_id}/result   (X-API-Key) descarga el .apkg cuando el trabajo termino bien
+    GET  /jobs/{job_id}/result   (X-API-Key) descarga el resultado (.apkg o .txt) cuando el trabajo termino bien
 """
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
+from starlette.datastructures import UploadFile
 
 from service import pipeline, settings
 from service.jobs import FAILED, SUCCEEDED, Job, JobStore
 from service.security import require_api_key
 from service.worker import Runner, Worker
+
+
+_CLIENT_REF_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+_LANGUAGE_RE = re.compile(r"^(auto|[a-z]{2,3})$")
+
+# Que se descarga y con que nombre, segun el tipo de trabajo.
+RESULT_INFO = {
+    "armar": ("application/octet-stream", "mazo_{id}.apkg"),
+    "transcribir": ("text/plain; charset=utf-8", "transcripcion_{id}.txt"),
+}
 
 
 class ArmarRequest(BaseModel):
@@ -47,6 +61,7 @@ class JobStatus(BaseModel):
     deck: str | None = None
     n_sentences: int | None = None
     client_ref: str | None = None
+    language: str | None = None
     created_at: str
     started_at: str | None = None
     finished_at: str | None = None
@@ -71,7 +86,8 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
         app.state.store = store or JobStore(settings.jobs_dir())
-        app.state.worker = Worker(app.state.store, runners or {"armar": pipeline.armar_runner})
+        app.state.worker = Worker(app.state.store, runners or {"armar": pipeline.armar_runner,
+                                                              "transcribir": pipeline.transcribir_runner})
         if start_worker:
             app.state.worker.start()
         yield
@@ -102,6 +118,61 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         response.headers["Location"] = url
         return {"job_id": job.job_id, "status": job.status, "status_url": url}
 
+    @app.post("/jobs/transcribir", status_code=202, response_model=JobAccepted,
+              dependencies=[Depends(require_api_key)],
+              openapi_extra={"requestBody": {"required": True, "content": {"multipart/form-data": {"schema": {
+                  "type": "object", "required": ["file"],
+                  "properties": {
+                      "file": {"type": "string", "format": "binary", "description": "Audio o video a transcribir"},
+                      "language": {"type": "string", "default": "en", "description": "en, es... o auto"},
+                      "client_ref": {"type": "string", "description": "Referencia opcional (A-Z a-z 0-9 _ -)"}}}}}}})
+    async def submit_transcribir(request: Request, response: Response) -> dict:
+        # El formulario se lee a mano, DESPUES de validar la API key (con un parametro File(...) FastAPI lo
+        # leeria antes y cualquiera podria subir un archivo enorme sin clave).
+        limit = settings.max_upload_bytes()
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > limit + settings.UPLOAD_OVERHEAD_BYTES:
+            raise HTTPException(status_code=413, detail=f"El archivo supera el maximo de {limit // (1024 * 1024)} MB.")
+        form = await request.form(max_files=1, max_fields=5)
+        try:
+            upload = form.get("file")
+            if not isinstance(upload, UploadFile):
+                raise HTTPException(status_code=422, detail="Falta el archivo en el campo 'file' (multipart/form-data).")
+            ext = Path(upload.filename or "").suffix.lower()
+            if ext not in settings.AUDIO_EXTENSIONS:
+                raise HTTPException(status_code=422, detail=f"Extension no permitida ({ext or 'sin extension'}). "
+                                    f"Permitidas: {', '.join(sorted(settings.AUDIO_EXTENSIONS))}.")
+            language = str(form.get("language") or "en").lower()
+            if not _LANGUAGE_RE.match(language):
+                raise HTTPException(status_code=422, detail="language debe ser 'auto' o un codigo como 'en' o 'es'.")
+            client_ref = form.get("client_ref")
+            if client_ref is not None and not _CLIENT_REF_RE.match(str(client_ref)):
+                raise HTTPException(status_code=422, detail="client_ref solo admite A-Z a-z 0-9 _ - (max. 64).")
+
+            st: JobStore = request.app.state.store
+            job = st.create("transcribir", client_ref=str(client_ref) if client_ref else None,
+                            language=language, input_file=f"entrada{ext}")
+            size = 0
+            try:
+                with open(st.job_dir(job.job_id) / job.input_file, "wb") as out:
+                    while chunk := await upload.read(1024 * 1024):
+                        size += len(chunk)
+                        if size > limit:
+                            raise HTTPException(status_code=413,
+                                                detail=f"El archivo supera el maximo de {limit // (1024 * 1024)} MB.")
+                        out.write(chunk)
+                if size == 0:
+                    raise HTTPException(status_code=422, detail="El archivo esta vacio.")
+            except BaseException:
+                st.discard(job.job_id)  # una subida rechazada no deja ni trabajo ni archivo
+                raise
+        finally:
+            await form.close()
+        request.app.state.worker.submit(job.job_id)
+        url = f"/jobs/{job.job_id}"
+        response.headers["Location"] = url
+        return {"job_id": job.job_id, "status": job.status, "status_url": url}
+
     @app.get("/jobs/{job_id}", response_model=JobStatus, dependencies=[Depends(require_api_key)])
     def job_status(job_id: str, request: Request) -> dict:
         st: JobStore = request.app.state.store
@@ -121,7 +192,8 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         path = st.job_dir(job_id) / job.result_file
         if not path.is_file():
             raise HTTPException(status_code=404, detail="El archivo resultado ya no existe.")
-        return FileResponse(path, media_type="application/octet-stream", filename=f"mazo_{job_id}.apkg")
+        media_type, name = RESULT_INFO.get(job.kind, ("application/octet-stream", "resultado_{id}"))
+        return FileResponse(path, media_type=media_type, filename=name.format(id=job_id))
 
     return app
 
