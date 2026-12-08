@@ -1,0 +1,53 @@
+{
+  "name": "Fase 2 - Bot de Telegram: mensaje de prueba (etapa 3)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "9edc51e6-012b-4dd8-9e8d-1c81b1c4fe6a",
+      "name": "Iniciar prueba",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "REEMPLAZAR_CON_TU_CHAT_ID",
+        "text": "Bot conectado: n8n ya puede escribirte desde el negocio Anki.",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "9dec08e6-1452-44fa-8a80-16d5127dbd6c",
+      "name": "Enviar mensaje",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Iniciar prueba": {
+      "main": [
+        [
+          {
+            "node": "Enviar mensaje",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
