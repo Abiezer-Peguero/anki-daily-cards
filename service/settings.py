@@ -17,6 +17,7 @@ AUDIO_EXTENSIONS = frozenset({
     ".mp4", ".mkv", ".webm", ".mov", ".avi", ".mpeg", ".mpg", ".mpga", ".3gp",
 })
 UPLOAD_OVERHEAD_BYTES = 64 * 1024  # margen del formulario multipart sobre el tamano del archivo
+MAX_FILE_NAME_CHARS = 200  # largo maximo del nombre de un audio pedido por nombre
 
 
 def load_env() -> None:
@@ -34,6 +35,12 @@ def api_key() -> str | None:
 def jobs_dir() -> Path:
     raw = os.environ.get("JOBS_DIR", "").strip()
     return Path(raw) if raw else config.DATA_DIR / "jobs"
+
+
+def inbox_dir() -> Path:
+    """Carpeta donde se dejan los audios para pedirlos por nombre (INBOX_DIR, data/inbox por defecto)."""
+    raw = os.environ.get("INBOX_DIR", "").strip()
+    return Path(raw) if raw else config.DATA_DIR / "inbox"
 
 
 def max_upload_bytes() -> int:

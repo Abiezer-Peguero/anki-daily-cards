@@ -8,6 +8,7 @@ Endpoints:
     GET  /health                 abierto, no toca la GPU
     POST /jobs/armar             (X-API-Key) oraciones -> audios -> mazo .apkg. Responde 202 + job_id
     POST /jobs/transcribir       (X-API-Key) sube un audio/video (multipart, campo 'file') -> transcripcion .txt
+    POST /jobs/transcribir-inbox (X-API-Key) pide por NOMBRE un audio que ya esta en INBOX_DIR -> transcripcion .txt
     GET  /jobs/{job_id}          (X-API-Key) estado del trabajo
     GET  /jobs/{job_id}/result   (X-API-Key) descarga el resultado (.apkg o .txt) cuando el trabajo termino bien
 """
@@ -15,16 +16,17 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from starlette.datastructures import UploadFile
 
-from service import pipeline, settings
+from service import inbox, pipeline, settings
 from service.jobs import FAILED, SUCCEEDED, Job, JobStore
 from service.security import require_api_key
 from service.worker import Runner, Worker
@@ -46,6 +48,22 @@ class ArmarRequest(BaseModel):
     deck: str = Field(default="aula", max_length=40, description="Alias del mazo (ver config.DECKS)")
     client_ref: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
                                    description="Referencia opcional (ej. id del alumno) que se devuelve tal cual")
+
+
+class TranscribirInboxRequest(BaseModel):
+    file_name: str = Field(min_length=1, max_length=settings.MAX_FILE_NAME_CHARS,
+                           description="Nombre EXACTO del audio dentro de la carpeta de entrada (solo el nombre, sin ruta)")
+    language: str = Field(default="en", description="en, es... o auto")
+    client_ref: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
+                                   description="Referencia opcional (ej. id del alumno) que se devuelve tal cual")
+
+    @field_validator("language")
+    @classmethod
+    def _check_language(cls, value: str) -> str:
+        value = value.strip().lower()
+        if not _LANGUAGE_RE.match(value):
+            raise ValueError("language debe ser 'auto' o un codigo como 'en' o 'es'.")
+        return value
 
 
 class JobAccepted(BaseModel):
@@ -168,6 +186,34 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
                 raise
         finally:
             await form.close()
+        request.app.state.worker.submit(job.job_id)
+        url = f"/jobs/{job.job_id}"
+        response.headers["Location"] = url
+        return {"job_id": job.job_id, "status": job.status, "status_url": url}
+
+    @app.post("/jobs/transcribir-inbox", status_code=202, response_model=JobAccepted,
+              dependencies=[Depends(require_api_key)])
+    def submit_transcribir_inbox(body: TranscribirInboxRequest, request: Request, response: Response) -> dict:
+        """Transcribe un audio que ya esta en la carpeta de entrada, pedido por su nombre exacto.
+
+        Se COPIA a la carpeta del trabajo (el original se queda en la carpeta de entrada); la copia se borra
+        al terminar el trabajo, igual que un audio subido (P24).
+        """
+        try:
+            source = inbox.resolve_inbox_file(body.file_name, settings.inbox_dir(),
+                                              allowed_extensions=settings.AUDIO_EXTENSIONS,
+                                              max_bytes=settings.max_upload_bytes())
+        except inbox.InboxError as exc:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        st: JobStore = request.app.state.store
+        job = st.create("transcribir", client_ref=body.client_ref, language=body.language,
+                        input_file=f"entrada{source.suffix.lower()}")
+        try:
+            shutil.copyfile(source, st.job_dir(job.job_id) / job.input_file)
+        except OSError as exc:  # por ejemplo, el archivo esta abierto o todavia se esta copiando
+            st.discard(job.job_id)
+            raise HTTPException(status_code=409, detail="No se pudo leer el archivo: ¿sigue copiandose "
+                                                        "o esta abierto en otro programa?") from exc
         request.app.state.worker.submit(job.job_id)
         url = f"/jobs/{job.job_id}"
         response.headers["Location"] = url

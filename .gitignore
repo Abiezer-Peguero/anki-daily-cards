@@ -3,6 +3,7 @@ __pycache__/
 *.pyc
 .env
 data/input/*
+data/inbox/*
 data/transcripts/*
 data/audio/*
 data/decks/*
