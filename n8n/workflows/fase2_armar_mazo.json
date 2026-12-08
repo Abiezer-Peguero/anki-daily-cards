@@ -1,0 +1,304 @@
+{
+  "name": "Fase 2 - Armar mazo (prueba)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "a1f94ecb-41ef-4c2c-b47e-0b72c2579fb8",
+      "name": "Iniciar prueba",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c8d07c0b-79ae-4728-89c6-97fe0dcffe1c",
+              "name": "sentences",
+              "value": "I need to transfer money to another account. | Necesito transferir dinero a otra cuenta.\nThe exchange rate changed today. | El tipo de cambio cambió hoy.",
+              "type": "string"
+            },
+            {
+              "id": "3731f48c-0244-40e4-94ed-b46bcc26002c",
+              "name": "deck",
+              "value": "aula",
+              "type": "string"
+            },
+            {
+              "id": "cc1193bc-b546-4b39-a28d-d7c8847718af",
+              "name": "client_ref",
+              "value": "n8n_prueba",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2fcd7645-31ed-4a98-8750-8efc9f76e36c",
+      "name": "Oraciones de prueba",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        220,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/jobs/armar",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ sentences: $json.sentences, deck: $json.deck, client_ref: $json.client_ref }) }}",
+        "options": {}
+      },
+      "id": "c9f68451-de4d-426a-92b6-a048b5349d68",
+      "name": "Crear trabajo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        440,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "c7706b77-27c4-4ef1-86e8-d2592353c9ef",
+      "name": "Esperar 5 s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        0
+      ],
+      "webhookId": "4898abc1-6bc9-4c38-8668-870a899f6552"
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://host.docker.internal:8000' + $('Crear trabajo').first().json.status_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {}
+      },
+      "id": "f31a45d0-1049-4c7b-826e-1e27fa0cb633",
+      "name": "Consultar estado",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        880,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "94e9dbfe-ff25-4c1e-8ce7-4a0f4a3f62b0",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "succeeded",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "6c387c01-aff7-4781-92d7-5893faca36f6",
+      "name": "¿Terminó bien?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://host.docker.internal:8000' + $json.result_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "0fd46ea5-afc2-44c1-bab9-8740d8092bb7",
+      "name": "Descargar mazo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1340,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7152ee59-b4f2-4086-8c97-d633aac4ef91",
+              "leftValue": "={{ $json.status }}",
+              "rightValue": "failed",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "fa0f1ee2-0ed0-495e-88fd-cf18d7be94c6",
+      "name": "¿Falló?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1340,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ 'Trabajo fallido: ' + $json.error + ' | ' + ($json.log_tail || '') }}"
+      },
+      "id": "a754b6fd-59ed-4611-aefa-2196ec0868e9",
+      "name": "Avisar error",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        1580,
+        60
+      ]
+    }
+  ],
+  "connections": {
+    "Iniciar prueba": {
+      "main": [
+        [
+          {
+            "node": "Oraciones de prueba",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Oraciones de prueba": {
+      "main": [
+        [
+          {
+            "node": "Crear trabajo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Crear trabajo": {
+      "main": [
+        [
+          {
+            "node": "Esperar 5 s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esperar 5 s": {
+      "main": [
+        [
+          {
+            "node": "Consultar estado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar estado": {
+      "main": [
+        [
+          {
+            "node": "¿Terminó bien?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Terminó bien?": {
+      "main": [
+        [
+          {
+            "node": "Descargar mazo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿Falló?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Falló?": {
+      "main": [
+        [
+          {
+            "node": "Avisar error",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Esperar 5 s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
