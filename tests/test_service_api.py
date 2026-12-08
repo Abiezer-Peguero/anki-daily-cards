@@ -89,6 +89,9 @@ def test_service_without_configured_key_refuses_everything(make_client, monkeypa
     {"sentences": "A sentence. | Una oración.", "deck": "no_existe"},
     {"sentences": "", "deck": "aula"},
     {"sentences": "A sentence. | Una oración.", "deck": "aula", "client_ref": "con espacios!"},
+    {"sentences": "A sentence. | Una oración."},  # sin deck ni linea @deck
+    {"sentences": "@deck: podcast\nA sentence. | Una oración.", "deck": "aula"},  # no coinciden
+    {"sentences": "@deck podcast\nA sentence. | Una oración."},  # linea @deck mal escrita
 ])
 def test_invalid_requests_are_422_and_create_no_job(make_client, tmp_path, payload):
     r = make_client().post("/jobs/armar", json=payload, headers=HEADERS)
@@ -111,6 +114,17 @@ def test_full_flow_submit_poll_and_download(make_client):
     res = c.get(body["result_url"], headers=HEADERS)
     assert res.status_code == 200 and res.content == b"APKG-FALSO"
     assert accepted["job_id"] in res.headers["content-disposition"]
+
+
+def test_armar_takes_the_deck_from_the_deck_line_when_no_deck_is_sent(make_client):
+    c = make_client()
+    r = c.post("/jobs/armar", json={"sentences": "@deck: blogs\n" + GOOD["sentences"]}, headers=HEADERS)
+    assert r.status_code == 202
+    job_id = r.json()["job_id"]
+    body = wait_for(c, job_id, {"succeeded", "failed"})
+    assert body["status"] == "succeeded" and body["deck"] == "blogs"
+    saved = (c.app.state.store.job_dir(job_id) / "oraciones.txt").read_text(encoding="utf-8")
+    assert saved.splitlines()[0] == "@deck: blogs"
 
 
 def test_queued_job_has_no_result_yet(make_client):

@@ -10,11 +10,55 @@ from service.worker import JobError
 GOOD = "I would like a loan. | Quisiera un préstamo.\nWhat is the interest rate? | ¿Cuál es la tasa de interés?"
 
 
-def test_prepare_sentences_ok_and_forces_the_deck_line():
-    key, clean, n = pipeline.prepare_sentences("@deck: blogs\n" + GOOD, "aula")
-    assert key == "aula" and n == 2
-    assert clean.splitlines()[0] == "@deck: aula"
-    assert "blogs" not in clean  # la linea @deck del usuario se descarta
+def test_prepare_sentences_takes_the_alias_from_the_deck_line():
+    key, clean, n = pipeline.prepare_sentences("@deck: podcast\n" + GOOD, None)
+    assert key == "podcast" and n == 2
+    assert clean.splitlines()[0] == "@deck: podcast"
+
+
+def test_prepare_sentences_takes_the_alias_from_the_parameter():
+    key, clean, n = pipeline.prepare_sentences(GOOD, "blogs")
+    assert key == "blogs" and n == 2
+    assert clean.splitlines()[0] == "@deck: blogs"
+
+
+def test_prepare_sentences_accepts_the_same_alias_in_both_and_normalizes_it():
+    key, clean, _ = pipeline.prepare_sentences("@deck:  Aula \n" + GOOD, "AULA")
+    assert key == "aula"
+    assert clean.splitlines()[0] == "@deck: aula" and clean.count("@deck") == 1
+
+
+def test_prepare_sentences_rejects_different_aliases_in_line_and_parameter():
+    with pytest.raises(ValueError, match="no coincide"):
+        pipeline.prepare_sentences("@deck: podcast\n" + GOOD, "aula")
+
+
+@pytest.mark.parametrize("deck", [None, "", "   "])
+def test_prepare_sentences_rejects_a_missing_deck_and_lists_the_valid_ones(deck):
+    with pytest.raises(ValueError, match="No se indico el mazo") as exc:
+        pipeline.prepare_sentences(GOOD, deck)
+    assert "aula" in str(exc.value) and "podcast" in str(exc.value)
+
+
+def test_prepare_sentences_rejects_an_unknown_alias_in_the_deck_line():
+    with pytest.raises(ValueError, match="Mazo desconocido"):
+        pipeline.prepare_sentences("@deck: no_existe\n" + GOOD, None)
+
+
+def test_prepare_sentences_accepts_repeated_deck_lines_with_the_same_alias():
+    key, clean, n = pipeline.prepare_sentences("@deck: blogs\n" + GOOD + "\n@deck: BLOGS\n", None)
+    assert key == "blogs" and n == 2 and clean.count("@deck") == 1
+
+
+def test_prepare_sentences_rejects_two_deck_lines_with_different_aliases():
+    with pytest.raises(ValueError, match="varias lineas"):
+        pipeline.prepare_sentences("@deck: blogs\n" + GOOD + "\n@deck: podcast\n", None)
+
+
+@pytest.mark.parametrize("bad_line", ["@deck podcast", "@deck:", "@decks: podcast"])
+def test_prepare_sentences_rejects_a_badly_written_deck_line(bad_line):
+    with pytest.raises(ValueError, match="mal escrita"):
+        pipeline.prepare_sentences(bad_line + "\n" + GOOD, "aula")
 
 
 def test_prepare_sentences_rejects_unknown_deck():

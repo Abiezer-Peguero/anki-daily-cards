@@ -45,7 +45,9 @@ RESULT_INFO = {
 class ArmarRequest(BaseModel):
     sentences: str = Field(min_length=1, max_length=settings.MAX_CHARS,
                            description="Una oracion por linea:  ingles | espanol")
-    deck: str = Field(default="aula", max_length=40, description="Alias del mazo (ver config.DECKS)")
+    deck: str | None = Field(default=None, max_length=40,
+                             description="Alias del mazo (ver config.DECKS). Si no llega se toma de la linea "
+                                         "'@deck: alias' de las oraciones; si llegan los dos deben coincidir")
     client_ref: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
                                    description="Referencia opcional (ej. id del alumno) que se devuelve tal cual")
 

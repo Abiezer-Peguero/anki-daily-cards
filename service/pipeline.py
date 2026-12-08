@@ -6,6 +6,7 @@ El servicio no importa torch ni carga modelos: solo lanza los scripts de scripts
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -24,15 +25,48 @@ SCRIPTS = config.PROJECT_ROOT / "scripts"
 TIMEOUT_CODE = -9  # codigo que usamos cuando una etapa se pasa del tiempo maximo
 
 
-def prepare_sentences(text: str, deck: str) -> tuple[str, str, int]:
+_DECK_LINE = re.compile(r"^@deck\s*:\s*(.+?)\s*$", re.IGNORECASE)
+
+
+def _deck_from_text(lines: list[str]) -> str | None:
+    """Alias (en minusculas) de las lineas '@deck: alias' del texto, o None si no hay ninguna.
+
+    Lanza ValueError si una linea '@deck' esta mal escrita o si hay varias con alias distintos.
+    """
+    found: list[str] = []
+    for line in lines:
+        if not line.lower().startswith("@deck"):
+            continue
+        match = _DECK_LINE.match(line)
+        if not match:
+            raise ValueError(f"Linea '@deck' mal escrita: '{line[:60]}'. El formato es '@deck: alias'.")
+        found.append(match.group(1).strip().lower())
+    distinct = sorted(set(found))
+    if len(distinct) > 1:
+        raise ValueError("El texto trae varias lineas '@deck' con alias distintos: " + ", ".join(distinct) + ".")
+    return distinct[0] if distinct else None
+
+
+def prepare_sentences(text: str, deck: str | None = None) -> tuple[str, str, int]:
     """Valida el texto de oraciones y arma el archivo final. Devuelve (alias_del_mazo, texto_limpio, n).
 
-    Lanza ValueError con un mensaje claro si el mazo no existe o las oraciones son invalidas.
-    Las lineas '@deck' que traiga el texto se descartan: el mazo lo manda el parametro `deck`.
+    El alias sale del parametro `deck` o de la linea '@deck: alias' del texto. Si llegan los dos deben coincidir
+    (sin distinguir mayusculas). Lanza ValueError con un mensaje claro si falta el mazo, no coincide, no existe
+    o las oraciones son invalidas. El archivo final lleva una sola linea '@deck' con el alias ya normalizado.
     """
-    deck_key, _deck_name = resolve_deck(deck)
-    body = [ln.strip() for ln in text.splitlines()]
-    body = [ln for ln in body if ln and not ln.lower().startswith("@deck")]
+    lines = [ln.strip() for ln in text.splitlines()]
+    lines = [ln for ln in lines if ln]
+    from_text = _deck_from_text(lines)
+    from_param = deck.strip().lower() if deck and deck.strip() else None
+    if from_text and from_param and from_text != from_param:
+        raise ValueError(f"El mazo no coincide: el parametro deck dice '{from_param}' y la linea '@deck' dice "
+                         f"'{from_text}'. Manda solo uno de los dos o que sean iguales.")
+    alias = from_text or from_param
+    if not alias:
+        raise ValueError("No se indico el mazo. Manda el parametro 'deck' o una linea '@deck: alias' en las "
+                         "oraciones. Mazos validos: " + ", ".join(sorted(config.DECKS)))
+    deck_key, _deck_name = resolve_deck(alias)
+    body = [ln for ln in lines if not ln.lower().startswith("@deck")]
     if len(body) > settings.MAX_LINES:
         raise ValueError(f"Demasiadas lineas ({len(body)}); el maximo es {settings.MAX_LINES}.")
     clean = f"@deck: {deck_key}\n" + "\n".join(body) + "\n"
