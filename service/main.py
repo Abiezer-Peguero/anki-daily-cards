@@ -9,6 +9,7 @@ Endpoints:
     POST /jobs/armar             (X-API-Key) oraciones -> audios -> mazo .apkg. Responde 202 + job_id
     POST /jobs/transcribir       (X-API-Key) sube un audio/video (multipart, campo 'file') -> transcripcion .txt
     POST /jobs/transcribir-inbox (X-API-Key) pide por NOMBRE un audio que ya esta en INBOX_DIR -> transcripcion .txt
+    POST /telegram/recibir       (X-API-Key) siguiente mensaje de texto del operador por Telegram (lo confirma al entregarlo)
     GET  /jobs/{job_id}          (X-API-Key) estado del trabajo
     GET  /jobs/{job_id}/result   (X-API-Key) descarga el resultado (.apkg o .txt) cuando el trabajo termino bien
 """
@@ -20,13 +21,14 @@ import shutil
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Callable
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 from starlette.datastructures import UploadFile
 
-from service import inbox, pipeline, settings
+from service import inbox, pipeline, settings, telegram
 from service.jobs import FAILED, SUCCEEDED, Job, JobStore
 from service.security import require_api_key
 from service.worker import Runner, Worker
@@ -68,6 +70,18 @@ class TranscribirInboxRequest(BaseModel):
         return value
 
 
+class TelegramMessage(BaseModel):
+    update_id: int
+    chat_id: int
+    text: str
+    date: int | None = None
+
+
+class TelegramInbox(BaseModel):
+    messages: list[TelegramMessage]
+    ignored: int
+
+
 class JobAccepted(BaseModel):
     job_id: str
     status: str
@@ -100,7 +114,8 @@ def _public(job: Job, store: JobStore) -> dict:
 
 
 def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None = None,
-               start_worker: bool = True) -> FastAPI:
+               start_worker: bool = True,
+               telegram_client: Callable[[str], telegram.TelegramClient] | None = None) -> FastAPI:
     """Fabrica de la app. Los argumentos existen para poder probarla con un store y un runner falsos."""
 
     @asynccontextmanager
@@ -220,6 +235,26 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         url = f"/jobs/{job.job_id}"
         response.headers["Location"] = url
         return {"job_id": job.job_id, "status": job.status, "status_url": url}
+
+    @app.post("/telegram/recibir", response_model=TelegramInbox, dependencies=[Depends(require_api_key)])
+    def telegram_recibir() -> dict:
+        """Siguiente mensaje de TEXTO del operador (a lo sumo uno) y cuantas actualizaciones ajenas se descartaron.
+
+        El mensaje se confirma en Telegram antes de devolverlo: no vuelve a salir. Los siguientes quedan pendientes.
+        El token y el ID del chat del operador se leen de .env; nunca salen en la respuesta.
+        """
+        try:
+            token, operator_chat_id = settings.telegram_config()
+        except settings.ConfigError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        client = (telegram_client or telegram.TelegramClient)(token)
+        try:
+            result = telegram.receive_next(client, operator_chat_id)
+        except telegram.TelegramError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        finally:
+            client.close()
+        return {"messages": result.messages, "ignored": result.ignored}
 
     @app.get("/jobs/{job_id}", response_model=JobStatus, dependencies=[Depends(require_api_key)])
     def job_status(job_id: str, request: Request) -> dict:

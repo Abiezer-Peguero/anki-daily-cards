@@ -32,6 +32,23 @@ def api_key() -> str | None:
     return key or None
 
 
+class ConfigError(Exception):
+    """Falta o esta mal escrita una variable de configuracion (el mensaje nunca lleva su valor)."""
+
+
+def telegram_config() -> tuple[str, int]:
+    """(token del bot, ID del chat del operador) leidos de TELEGRAM_BOT_TOKEN y TELEGRAM_OPERATOR_CHAT_ID."""
+    token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+    raw_chat = os.environ.get("TELEGRAM_OPERATOR_CHAT_ID", "").strip()
+    if not token or not raw_chat:
+        raise ConfigError("Falta TELEGRAM_BOT_TOKEN o TELEGRAM_OPERATOR_CHAT_ID en .env.")
+    try:
+        chat_id = int(raw_chat)
+    except ValueError:
+        raise ConfigError("TELEGRAM_OPERATOR_CHAT_ID debe ser un numero entero.") from None
+    return token, chat_id
+
+
 def jobs_dir() -> Path:
     raw = os.environ.get("JOBS_DIR", "").strip()
     return Path(raw) if raw else config.DATA_DIR / "jobs"
