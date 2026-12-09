@@ -167,14 +167,15 @@ def test_endpoint_returns_the_next_operator_message(make_api):
     fake = FakeClient([upd(1, chat=999), upd(2, "prueba01__bank-loan.mp3"), upd(3, "otro.mp3")])
     r = make_api(fake).post("/telegram/recibir", headers=HEADERS)
     assert r.status_code == 200
-    assert r.json() == {"messages": [{"update_id": 2, "chat_id": OP, "text": "prueba01__bank-loan.mp3",
-                                      "date": 1700000000}], "ignored": 1}
+    assert r.json() == {"chat_id": OP, "messages": [{"update_id": 2, "chat_id": OP, "text": "prueba01__bank-loan.mp3",
+                                                     "date": 1700000000}], "ignored": 1}
     assert fake.calls == [(None, 100), (3, 1)] and fake.closed
 
 
 def test_endpoint_with_nothing_new_returns_an_empty_list(make_api):
     r = make_api(FakeClient()).post("/telegram/recibir", headers=HEADERS)
-    assert r.status_code == 200 and r.json() == {"messages": [], "ignored": 0}
+    # El chat_id llega aunque no haya mensajes: n8n lo necesita para avisarle al operador que no hay peticiones.
+    assert r.status_code == 200 and r.json() == {"chat_id": OP, "messages": [], "ignored": 0}
 
 
 def test_endpoint_is_502_and_hides_the_token_when_telegram_fails(make_api):

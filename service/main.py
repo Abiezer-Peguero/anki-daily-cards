@@ -78,6 +78,7 @@ class TelegramMessage(BaseModel):
 
 
 class TelegramInbox(BaseModel):
+    chat_id: int  # chat del operador; llega siempre, aunque no haya mensajes (n8n lo usa para escribirle)
     messages: list[TelegramMessage]
     ignored: int
 
@@ -241,7 +242,7 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         """Siguiente mensaje de TEXTO del operador (a lo sumo uno) y cuantas actualizaciones ajenas se descartaron.
 
         El mensaje se confirma en Telegram antes de devolverlo: no vuelve a salir. Los siguientes quedan pendientes.
-        El token y el ID del chat del operador se leen de .env; nunca salen en la respuesta.
+        El token y el ID del chat del operador se leen de .env. El token nunca sale en la respuesta; el chat_id si.
         """
         try:
             token, operator_chat_id = settings.telegram_config()
@@ -254,7 +255,7 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         finally:
             client.close()
-        return {"messages": result.messages, "ignored": result.ignored}
+        return {"chat_id": operator_chat_id, "messages": result.messages, "ignored": result.ignored}
 
     @app.get("/jobs/{job_id}", response_model=JobStatus, dependencies=[Depends(require_api_key)])
     def job_status(job_id: str, request: Request) -> dict:
