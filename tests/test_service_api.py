@@ -113,7 +113,7 @@ def test_full_flow_submit_poll_and_download(make_client):
 
     res = c.get(body["result_url"], headers=HEADERS)
     assert res.status_code == 200 and res.content == b"APKG-FALSO"
-    assert accepted["job_id"] in res.headers["content-disposition"]
+    assert 'filename="alumno_42_aula.apkg"' in res.headers["content-disposition"]  # D5b-1
 
 
 def test_armar_takes_the_deck_from_the_deck_line_when_no_deck_is_sent(make_client):
@@ -228,9 +228,49 @@ def test_transcribir_rejects_files_over_the_limit(make_client, tmp_path, monkeyp
     assert c.post("/jobs/transcribir", files=ok, headers=HEADERS).status_code == 202
 
 
-def test_armar_result_keeps_its_apkg_download_name(make_client):
-    c = make_client()
-    job_id = c.post("/jobs/armar", json=GOOD, headers=HEADERS).json()["job_id"]
+def _download_name(c, body):
+    job_id = c.post("/jobs/armar", json=body, headers=HEADERS).json()["job_id"]
     wait_for(c, job_id, {"succeeded"})
     res = c.get(f"/jobs/{job_id}/result", headers=HEADERS)
-    assert f"mazo_{job_id}.apkg" in res.headers["content-disposition"]
+    assert res.status_code == 200
+    return res.headers["content-disposition"]
+
+
+def test_armar_result_is_named_client_and_deck(make_client):
+    # D5b-1: <cliente>_<mazo>.apkg
+    disposition = _download_name(make_client(), {**GOOD, "client_ref": "prueba01"})
+    assert 'filename="prueba01_aula.apkg"' in disposition
+
+
+def test_armar_result_without_client_is_named_after_the_deck(make_client):
+    disposition = _download_name(make_client(), GOOD)
+    assert 'filename="aula.apkg"' in disposition
+    assert "_aula" not in disposition
+
+
+def test_armar_result_name_uses_the_deck_from_the_deck_line(make_client):
+    body = {"sentences": "@deck: podcast\nI would like a loan. | Quisiera un préstamo.", "client_ref": "a014"}
+    assert 'filename="a014_podcast.apkg"' in _download_name(make_client(), body)
+
+
+def test_old_armar_job_without_deck_keeps_the_job_id_name(make_client):
+    from service.main import _apkg_name
+    from service.jobs import Job
+    job = Job(job_id="job_abcdefabcdef", kind="armar", deck=None, client_ref="a014")
+    assert _apkg_name(job) == "mazo_job_abcdefabcdef.apkg"
+
+
+def test_apkg_name_cleans_odd_characters():
+    from service.main import _apkg_name
+    from service.jobs import Job
+    job = Job(job_id="job_abcdefabcdef", kind="armar", deck="a b/c", client_ref="x.y")
+    assert _apkg_name(job) == "x_y_a_b_c.apkg"
+
+
+def test_transcription_result_keeps_its_txt_name(make_client):
+    c = make_client()
+    files = {"file": ("clase.mp3", b"BYTES-DE-AUDIO", "audio/mpeg")}
+    job_id = c.post("/jobs/transcribir", files=files, data={"client_ref": "a014"}, headers=HEADERS).json()["job_id"]
+    wait_for(c, job_id, {"succeeded"})
+    res = c.get(f"/jobs/{job_id}/result", headers=HEADERS)
+    assert f"transcripcion_{job_id}.txt" in res.headers["content-disposition"]

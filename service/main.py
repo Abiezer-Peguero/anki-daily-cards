@@ -13,7 +13,8 @@ Endpoints:
                                  (lo confirma al entregarlo; a un documento le agrega de quien es: `match`)
     GET  /jobs/pendientes        (X-API-Key) transcripciones terminadas que esperan su archivo de oraciones
     GET  /jobs/{job_id}          (X-API-Key) estado del trabajo
-    GET  /jobs/{job_id}/result   (X-API-Key) descarga el resultado (.apkg o .txt) cuando el trabajo termino bien
+    GET  /jobs/{job_id}/result   (X-API-Key) descarga el resultado (.apkg o .txt) cuando el trabajo termino bien;
+                                 el .apkg se llama <cliente>_<mazo>.apkg (o <mazo>.apkg sin cliente)
 """
 from __future__ import annotations
 
@@ -40,11 +41,25 @@ from service.worker import Runner, Worker
 _CLIENT_REF_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _LANGUAGE_RE = re.compile(r"^(auto|[a-z]{2,3})$")
 
-# Que se descarga y con que nombre, segun el tipo de trabajo.
+# Que se descarga y con que nombre, segun el tipo de trabajo. El .apkg se nombra aparte (ver `_apkg_name`).
 RESULT_INFO = {
     "armar": ("application/octet-stream", "mazo_{id}.apkg"),
     "transcribir": ("text/plain; charset=utf-8", "transcripcion_{id}.txt"),
 }
+
+_UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]")
+
+
+def _apkg_name(job: Job) -> str:
+    """Nombre con el que se descarga el mazo (D5b-1): `<cliente>_<mazo>.apkg`, o `<mazo>.apkg` si no hay cliente.
+
+    Sin mazo guardado (trabajos viejos) queda `mazo_<job_id>.apkg`. Se limpian los caracteres raros por si acaso.
+    """
+    deck = _UNSAFE_NAME_CHARS.sub("_", (job.deck or "").strip())
+    if not deck:
+        return f"mazo_{job.job_id}.apkg"
+    client = _UNSAFE_NAME_CHARS.sub("_", (job.client_ref or "").strip())
+    return f"{client}_{deck}.apkg" if client else f"{deck}.apkg"
 
 
 class ArmarRequest(BaseModel):
@@ -338,7 +353,8 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         if not path.is_file():
             raise HTTPException(status_code=404, detail="El archivo resultado ya no existe.")
         media_type, name = RESULT_INFO.get(job.kind, ("application/octet-stream", "resultado_{id}"))
-        return FileResponse(path, media_type=media_type, filename=name.format(id=job_id))
+        filename = _apkg_name(job) if job.kind == "armar" else name.format(id=job_id)
+        return FileResponse(path, media_type=media_type, filename=filename)
 
     return app
 
