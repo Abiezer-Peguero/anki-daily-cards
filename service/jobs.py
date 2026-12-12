@@ -47,6 +47,9 @@ class Job:
     finished_at: str | None = None
     error: str | None = None
     result_file: str | None = None  # nombre del archivo resultado, dentro de la carpeta del trabajo
+    # D5-1 / D5-2 (etapa 5): con estos dos campos se calculan las transcripciones pendientes.
+    source_name: str | None = None  # transcribir: nombre del audio pedido o subido (ej. prueba01__bank-loan.mp3)
+    source_job: str | None = None   # armar: job_id de la transcripcion de la que salieron las oraciones
 
 
 class JobStore:
@@ -66,11 +69,12 @@ class JobStore:
     # ---- altas, consultas y cambios ----
     def create(self, kind: str, *, deck: str | None = None, n_sentences: int | None = None,
                client_ref: str | None = None, language: str | None = None,
-               input_file: str | None = None) -> Job:
+               input_file: str | None = None, source_name: str | None = None,
+               source_job: str | None = None) -> Job:
         with self._lock:
             job = Job(job_id="job_" + uuid.uuid4().hex[:12], kind=kind, deck=deck,
                       n_sentences=n_sentences, client_ref=client_ref, language=language,
-                      input_file=input_file)
+                      input_file=input_file, source_name=source_name, source_job=source_job)
             self.job_dir(job.job_id).mkdir(parents=True, exist_ok=False)
             self._jobs[job.job_id] = job
             self._write(job)
@@ -82,6 +86,11 @@ class JobStore:
         with self._lock:
             job = self._jobs.get(job_id)
             return replace(job) if job else None
+
+    def all_jobs(self) -> list[Job]:
+        """Copia de todos los trabajos conocidos (en cualquier estado), sin orden garantizado."""
+        with self._lock:
+            return [replace(job) for job in self._jobs.values()]
 
     def discard(self, job_id: str) -> None:
         """Borra un trabajo que nunca llego a la cola (por ejemplo, una subida rechazada): memoria y carpeta."""

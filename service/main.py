@@ -9,12 +9,15 @@ Endpoints:
     POST /jobs/armar             (X-API-Key) oraciones -> audios -> mazo .apkg. Responde 202 + job_id
     POST /jobs/transcribir       (X-API-Key) sube un audio/video (multipart, campo 'file') -> transcripcion .txt
     POST /jobs/transcribir-inbox (X-API-Key) pide por NOMBRE un audio que ya esta en INBOX_DIR -> transcripcion .txt
-    POST /telegram/recibir       (X-API-Key) siguiente mensaje de texto del operador por Telegram (lo confirma al entregarlo)
+    POST /telegram/recibir       (X-API-Key) siguiente mensaje del operador por Telegram, de texto o un documento .txt
+                                 (lo confirma al entregarlo; a un documento le agrega de quien es: `match`)
+    GET  /jobs/pendientes        (X-API-Key) transcripciones terminadas que esperan su archivo de oraciones
     GET  /jobs/{job_id}          (X-API-Key) estado del trabajo
     GET  /jobs/{job_id}/result   (X-API-Key) descarga el resultado (.apkg o .txt) cuando el trabajo termino bien
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 import re
 import shutil
@@ -28,7 +31,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 from starlette.datastructures import UploadFile
 
-from service import inbox, pipeline, settings, telegram
+from service import inbox, pending, pipeline, settings, telegram
 from service.jobs import FAILED, SUCCEEDED, Job, JobStore
 from service.security import require_api_key
 from service.worker import Runner, Worker
@@ -52,6 +55,9 @@ class ArmarRequest(BaseModel):
                                          "'@deck: alias' de las oraciones; si llegan los dos deben coincidir")
     client_ref: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
                                    description="Referencia opcional (ej. id del alumno) que se devuelve tal cual")
+    source_job: str | None = Field(default=None, pattern=r"^job_[0-9a-f]{12}$",
+                                   description="Opcional: job_id de la transcripcion de la que salen estas oraciones "
+                                               "(la que devolvio `match.source_job`). Con eso deja de estar pendiente")
 
 
 class TranscribirInboxRequest(BaseModel):
@@ -70,11 +76,38 @@ class TranscribirInboxRequest(BaseModel):
         return value
 
 
+class MatchInfo(BaseModel):
+    """De quien es un archivo de oraciones (D5-2). `status`: name, caption, single, ambiguous, bad_caption o none."""
+    status: str
+    client_ref: str | None = None
+    source_job: str | None = None
+    already_armed: bool = False
+    candidates: list[str] = []
+
+
 class TelegramMessage(BaseModel):
     update_id: int
     chat_id: int
-    text: str
+    kind: str = "text"  # text | document
+    text: str = ""      # el texto del mensaje; en un documento, el contenido del .txt (vacio si hay `problem`)
     date: int | None = None
+    file_name: str | None = None
+    caption: str | None = None
+    problem: str | None = None  # el documento no se pudo usar (no es .txt, pesa mucho, no es UTF-8...): explicarselo al operador
+    match: MatchInfo | None = None  # solo en documentos sin problema
+
+
+class PendingItem(BaseModel):
+    job_id: str
+    source_name: str
+    client_ref: str | None = None
+    language: str | None = None
+    finished_at: str | None = None
+
+
+class PendingList(BaseModel):
+    count: int
+    pending: list[PendingItem]
 
 
 class TelegramInbox(BaseModel):
@@ -97,6 +130,8 @@ class JobStatus(BaseModel):
     n_sentences: int | None = None
     client_ref: str | None = None
     language: str | None = None
+    source_name: str | None = None
+    source_job: str | None = None
     created_at: str
     started_at: str | None = None
     finished_at: str | None = None
@@ -147,7 +182,12 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         st: JobStore = request.app.state.store
-        job = st.create("armar", deck=deck_key, n_sentences=n, client_ref=body.client_ref)
+        if body.source_job:
+            source = st.get(body.source_job)
+            if source is None or source.kind != "transcribir":
+                raise HTTPException(status_code=422, detail="source_job no existe o no es una transcripcion.")
+        job = st.create("armar", deck=deck_key, n_sentences=n, client_ref=body.client_ref,
+                        source_job=body.source_job)
         (st.job_dir(job.job_id) / "oraciones.txt").write_text(clean_text, encoding="utf-8")
         request.app.state.worker.submit(job.job_id)
         url = f"/jobs/{job.job_id}"
@@ -187,7 +227,8 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
 
             st: JobStore = request.app.state.store
             job = st.create("transcribir", client_ref=str(client_ref) if client_ref else None,
-                            language=language, input_file=f"entrada{ext}")
+                            language=language, input_file=f"entrada{ext}",
+                            source_name=pending.clean_name(upload.filename))
             size = 0
             try:
                 with open(st.job_dir(job.job_id) / job.input_file, "wb") as out:
@@ -225,7 +266,7 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         st: JobStore = request.app.state.store
         job = st.create("transcribir", client_ref=body.client_ref, language=body.language,
-                        input_file=f"entrada{source.suffix.lower()}")
+                        input_file=f"entrada{source.suffix.lower()}", source_name=source.name)
         try:
             shutil.copyfile(source, st.job_dir(job.job_id) / job.input_file)
         except OSError as exc:  # por ejemplo, el archivo esta abierto o todavia se esta copiando
@@ -238,10 +279,13 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         return {"job_id": job.job_id, "status": job.status, "status_url": url}
 
     @app.post("/telegram/recibir", response_model=TelegramInbox, dependencies=[Depends(require_api_key)])
-    def telegram_recibir() -> dict:
-        """Siguiente mensaje de TEXTO del operador (a lo sumo uno) y cuantas actualizaciones ajenas se descartaron.
+    def telegram_recibir(request: Request) -> dict:
+        """Siguiente mensaje del operador (a lo sumo uno; texto o documento .txt) y cuantas actualizaciones ajenas se descartaron.
 
         El mensaje se confirma en Telegram antes de devolverlo: no vuelve a salir. Los siguientes quedan pendientes.
+        Un documento se descarga ANTES de confirmarlo: si falla la red, 502 y se reintenta; si el archivo no sirve
+        (no es .txt, pesa mas de 2 MB, no es UTF-8), llega con `problem` y n8n se lo explica al operador.
+        A un documento sin problema se le agrega `match`: de que cliente y de que transcripcion es (D5-2).
         El token y el ID del chat del operador se leen de .env. El token nunca sale en la respuesta; el chat_id si.
         """
         try:
@@ -255,7 +299,24 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         finally:
             client.close()
+        st: JobStore = request.app.state.store
+        for message in result.messages:
+            if message["kind"] == "document" and not message["problem"]:
+                match = pending.match_document(message["file_name"], message["caption"], st.all_jobs())
+                message["match"] = dataclasses.asdict(match)
         return {"chat_id": operator_chat_id, "messages": result.messages, "ignored": result.ignored}
+
+    # OJO: va ANTES de /jobs/{job_id}, que si no capturaria 'pendientes' como si fuera un job_id.
+    @app.get("/jobs/pendientes", response_model=PendingList, dependencies=[Depends(require_api_key)])
+    def jobs_pendientes(request: Request) -> dict:
+        """Transcripciones ya entregadas que esperan su archivo de oraciones, la mas reciente primero (D5-1).
+
+        Sin fecha limite: una transcripcion deja de estar pendiente cuando un `armar` la usa (`source_job`).
+        """
+        st: JobStore = request.app.state.store
+        items = [{"job_id": j.job_id, "source_name": j.source_name, "client_ref": j.client_ref,
+                  "language": j.language, "finished_at": j.finished_at} for j in pending.list_pending(st.all_jobs())]
+        return {"count": len(items), "pending": items}
 
     @app.get("/jobs/{job_id}", response_model=JobStatus, dependencies=[Depends(require_api_key)])
     def job_status(job_id: str, request: Request) -> dict:
