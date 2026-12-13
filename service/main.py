@@ -9,6 +9,7 @@ Endpoints:
     POST /jobs/armar             (X-API-Key) oraciones -> audios -> mazo .apkg. Responde 202 + job_id
     POST /jobs/transcribir       (X-API-Key) sube un audio/video (multipart, campo 'file') -> transcripcion .txt
     POST /jobs/transcribir-inbox (X-API-Key) pide por NOMBRE un audio que ya esta en INBOX_DIR -> transcripcion .txt
+    POST /jobs/descargar         (X-API-Key) descarga el audio de un enlace https y lo transcribe, en un solo trabajo
     POST /telegram/recibir       (X-API-Key) siguiente mensaje del operador por Telegram, de texto o un documento .txt
                                  (lo confirma al entregarlo; a un documento le agrega de quien es: `match`)
     GET  /jobs/pendientes        (X-API-Key) transcripciones terminadas que esperan su archivo de oraciones
@@ -32,7 +33,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 from starlette.datastructures import UploadFile
 
-from service import inbox, pending, pipeline, settings, telegram
+from service import antivirus, inbox, links, pending, pipeline, settings, telegram
 from service.jobs import FAILED, SUCCEEDED, Job, JobStore
 from service.security import require_api_key
 from service.worker import Runner, Worker
@@ -45,6 +46,7 @@ _LANGUAGE_RE = re.compile(r"^(auto|[a-z]{2,3})$")
 RESULT_INFO = {
     "armar": ("application/octet-stream", "mazo_{id}.apkg"),
     "transcribir": ("text/plain; charset=utf-8", "transcripcion_{id}.txt"),
+    "descargar": ("text/plain; charset=utf-8", "transcripcion_{id}.txt"),
 }
 
 _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]")
@@ -78,6 +80,22 @@ class ArmarRequest(BaseModel):
 class TranscribirInboxRequest(BaseModel):
     file_name: str = Field(min_length=1, max_length=settings.MAX_FILE_NAME_CHARS,
                            description="Nombre EXACTO del audio dentro de la carpeta de entrada (solo el nombre, sin ruta)")
+    language: str = Field(default="en", description="en, es... o auto")
+    client_ref: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
+                                   description="Referencia opcional (ej. id del alumno) que se devuelve tal cual")
+
+    @field_validator("language")
+    @classmethod
+    def _check_language(cls, value: str) -> str:
+        value = value.strip().lower()
+        if not _LANGUAGE_RE.match(value):
+            raise ValueError("language debe ser 'auto' o un codigo como 'en' o 'es'.")
+        return value
+
+
+class DescargarRequest(BaseModel):
+    url: str = Field(min_length=1, max_length=links.MAX_URL_CHARS,
+                     description="UN enlace https publico (sin cuenta ni cookies). Se descarga el audio y se transcribe")
     language: str = Field(default="en", description="en, es... o auto")
     client_ref: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
                                    description="Referencia opcional (ej. id del alumno) que se devuelve tal cual")
@@ -173,7 +191,8 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
     async def lifespan(app: FastAPI):
         app.state.store = store or JobStore(settings.jobs_dir())
         app.state.worker = Worker(app.state.store, runners or {"armar": pipeline.armar_runner,
-                                                              "transcribir": pipeline.transcribir_runner})
+                                                              "transcribir": pipeline.transcribir_runner,
+                                                              "descargar": pipeline.descargar_runner})
         if start_worker:
             app.state.worker.start()
         yield
@@ -199,7 +218,7 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         st: JobStore = request.app.state.store
         if body.source_job:
             source = st.get(body.source_job)
-            if source is None or source.kind != "transcribir":
+            if source is None or source.kind not in pending.TRANSCRIPT_KINDS:
                 raise HTTPException(status_code=422, detail="source_job no existe o no es una transcripcion.")
         job = st.create("armar", deck=deck_key, n_sentences=n, client_ref=body.client_ref,
                         source_job=body.source_job)
@@ -292,6 +311,29 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         url = f"/jobs/{job.job_id}"
         response.headers["Location"] = url
         return {"job_id": job.job_id, "status": job.status, "status_url": url}
+
+    @app.post("/jobs/descargar", status_code=202, response_model=JobAccepted, dependencies=[Depends(require_api_key)])
+    def submit_descargar(body: DescargarRequest, request: Request, response: Response) -> dict:
+        """Descarga el audio de un enlace y lo transcribe, en UN trabajo (D25-1). Sin cuenta ni cookies (D25-3).
+
+        Si el antivirus configurado no se puede usar, se rechaza ANTES de descargar (503). El audio y el enlace se
+        borran al terminar el trabajo (P24). El resultado es la transcripcion, igual que /jobs/transcribir.
+        """
+        try:
+            url = links.validate_url(body.url)
+            antivirus.ensure_ready()
+        except links.LinkError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except antivirus.AntivirusError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        st: JobStore = request.app.state.store
+        job = st.create("descargar", client_ref=body.client_ref, language=body.language,
+                        input_file=pipeline.DOWNLOAD_AUDIO_NAME)
+        (st.job_dir(job.job_id) / pipeline.LINK_FILE).write_text(url, encoding="utf-8")
+        request.app.state.worker.submit(job.job_id)
+        location = f"/jobs/{job.job_id}"
+        response.headers["Location"] = location
+        return {"job_id": job.job_id, "status": job.status, "status_url": location}
 
     @app.post("/telegram/recibir", response_model=TelegramInbox, dependencies=[Depends(require_api_key)])
     def telegram_recibir(request: Request) -> dict:

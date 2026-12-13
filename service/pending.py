@@ -24,6 +24,7 @@ from typing import Iterable
 from service.jobs import QUEUED, RUNNING, SUCCEEDED, Job
 
 MAX_NAME_CHARS = 200
+TRANSCRIPT_KINDS = ("transcribir", "descargar")  # trabajos que producen una transcripcion
 MAX_CANDIDATES = 10  # cuantos nombres se listan cuando hay varias pendientes sin pista
 _CLIENT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # mismo formato que client_ref
 
@@ -48,7 +49,7 @@ def _when(job: Job) -> str:
 
 def transcriptions(jobs: Iterable[Job]) -> list[Job]:
     """Transcripciones terminadas que guardan el nombre de su audio, la mas reciente primero."""
-    found = [j for j in jobs if j.kind == "transcribir" and j.status == SUCCEEDED and j.source_name]
+    found = [j for j in jobs if j.kind in TRANSCRIPT_KINDS and j.status == SUCCEEDED and j.source_name]
     return sorted(found, key=_when, reverse=True)
 
 

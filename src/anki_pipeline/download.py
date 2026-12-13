@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Sequence
 
 from anki_pipeline import config
 
@@ -25,15 +26,21 @@ def build_ytdlp_command(
     ffmpeg_exe: str,
     filepath_log: Path,
     python_exe: str = sys.executable,
+    *,
+    output_template: str = OUTPUT_TEMPLATE,
+    extra_args: Sequence[str] = (),
 ) -> list[str]:
+    """`output_template` y `extra_args` los usa el servicio (nombre fijo del archivo y opciones propias); sin ellos
+    el comando es el de siempre."""
     return [
         python_exe, "-m", "yt_dlp",
         "--no-playlist",                       # un enlace con lista de reproduccion baja SOLO ese video
         "-x", "--audio-format", "mp3", "--audio-quality", "5",
         "--ffmpeg-location", ffmpeg_exe,
         "--restrict-filenames",                # nombres sin espacios ni caracteres raros (seguros en Windows)
-        "-o", str(out_dir / OUTPUT_TEMPLATE),
+        "-o", str(out_dir / output_template),
         "--print-to-file", "after_move:filepath", str(filepath_log),  # donde quedo el .mp3 final
+        *extra_args,
         url,
     ]
 

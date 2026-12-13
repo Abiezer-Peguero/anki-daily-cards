@@ -16,8 +16,9 @@ from typing import Callable
 
 from anki_pipeline import config
 from anki_pipeline.decks import resolve_deck
+from anki_pipeline.download import build_ytdlp_command
 from anki_pipeline.sentences import parse_sentences_file
-from service import settings
+from service import antivirus, links, settings
 from service.jobs import Job, JobStore
 from service.worker import JobError
 
@@ -89,6 +90,9 @@ def stage_commands(sentences_file: Path, deck: str, out_apkg: Path) -> list[tupl
 def run_stage(cmd: list[str], log_path: Path, timeout_s: int) -> int:
     """Corre una etapa como proceso aparte, con su salida en log.txt. Devuelve su codigo de salida."""
     env = dict(os.environ, PYTHONUTF8="1")
+    # El Deno empaquetado (lo usa yt-dlp para YouTube) vive junto al python del entorno: que lo encuentre
+    # aunque el servicio no se haya arrancado con el entorno activado.
+    env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
     with open(log_path, "ab") as log:
         log.write(("\n$ " + " ".join(cmd) + "\n").encode("utf-8"))
         log.flush()
@@ -149,6 +153,74 @@ def transcribir_runner(job: Job, store: JobStore, stage_runner: StageRunner = ru
         return result.name
     finally:
         audio.unlink(missing_ok=True)
+
+
+DOWNLOAD_AUDIO_NAME = "entrada.mp3"  # nombre fijo del audio descargado (yt-dlp convierte a mp3)
+LINK_FILE = "enlace.txt"             # el enlace del trabajo; se borra al terminar
+_PATH_LOG, _TITLE_LOG = "ruta.txt", "titulo.txt"
+
+
+def _ffmpeg_exe() -> str:
+    import imageio_ffmpeg
+
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def download_command(url: str, folder: Path, path_log: Path, title_log: Path, max_bytes: int) -> list[str]:
+    """yt-dlp como proceso aparte, SIN cuenta ni cookies (D25-3) y sin leer ninguna configuracion de usuario."""
+    extra = ["--ignore-config",
+             "--max-filesize", f"{max(max_bytes // (1024 * 1024), 1)}M",
+             "--socket-timeout", "30",
+             "--print-to-file", "after_move:%(title)s", str(title_log)]
+    return build_ytdlp_command(url, folder, _ffmpeg_exe(), path_log, sys.executable,
+                               output_template="entrada.%(ext)s", extra_args=extra)
+
+
+def descargar_runner(job: Job, store: JobStore, stage_runner: StageRunner = run_stage,
+                     scanner: Callable[[Path], str] = antivirus.scan_file) -> str:
+    """Descarga el audio del enlace, lo analiza (si el interruptor lo pide) y lo transcribe, todo en UN trabajo (D25-1).
+
+    Devuelve el nombre del .txt, igual que `transcribir_runner`. El audio y el enlace se borran siempre al terminar.
+    """
+    folder = store.job_dir(job.job_id)
+    log = folder / "log.txt"
+    link_file, path_log, title_log = folder / LINK_FILE, folder / _PATH_LOG, folder / _TITLE_LOG
+    try:
+        if job.input_file != DOWNLOAD_AUDIO_NAME or not link_file.is_file():
+            raise JobError("El trabajo no tiene enlace que descargar.")
+        try:
+            url = links.validate_url(link_file.read_text(encoding="utf-8"), resolve=False)
+        except links.LinkError as exc:
+            raise JobError(str(exc)) from exc
+        limit = settings.max_upload_bytes()
+
+        code = stage_runner(download_command(url, folder, path_log, title_log, limit), log, settings.stage_timeout_s())
+        if code != 0:
+            raise JobError(f"La descarga fallo (codigo {code}). Causas comunes: enlace privado o borrado, "
+                           "YouTube pide iniciar sesion, o yt-dlp desactualizado. Mira el log.")
+        if not path_log.is_file():
+            raise JobError("La descarga no entrego ningun audio (¿pasa del tamano maximo, o el enlace no es un video?).")
+        lines = path_log.read_text(encoding="utf-8").strip().splitlines()
+        audio = folder / DOWNLOAD_AUDIO_NAME
+        if not lines or Path(lines[-1]).resolve() != audio.resolve() or not audio.is_file():
+            raise JobError("La descarga termino sin dejar el audio esperado.")
+        if audio.stat().st_size > limit:
+            raise JobError(f"El audio descargado supera el maximo de {limit // (1024 * 1024)} MB.")
+
+        title = title_log.read_text(encoding="utf-8", errors="replace").strip().splitlines() if title_log.is_file() else []
+        store.update(job.job_id, source_name=links.build_source_name(title[0] if title else None, job.client_ref))
+
+        try:
+            provider = scanner(audio)
+        except antivirus.AntivirusError as exc:
+            raise JobError(f"Antivirus: {exc}") from exc
+        with open(log, "a", encoding="utf-8") as fh:
+            fh.write(f"\n[antivirus] proveedor: {provider}" + (" (sin analisis)" if provider == antivirus.OFF else "") + "\n")
+
+        return transcribir_runner(job, store, stage_runner)  # transcribe y borra el audio
+    finally:
+        for leftover in (link_file, path_log, title_log, *folder.glob("entrada.*")):
+            leftover.unlink(missing_ok=True)
 
 
 def armar_runner(job: Job, store: JobStore, stage_runner: StageRunner = run_stage) -> str:
