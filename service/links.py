@@ -17,7 +17,10 @@ from typing import Callable
 from urllib.parse import urlsplit
 
 MAX_URL_CHARS = 2048
-MAX_TITLE_CHARS = 60  # parte del titulo que entra en el nombre del archivo
+# Largo maximo de '<cliente>__<titulo>' (sin extension). Telegram cambio el nombre de un .txt de 74 caracteres que mando el bot
+# (junto los '__' y quito '-_', y lo corto); uno de 18 llego intacto (2026-12-13). El limite exacto no se conoce: 40 deja margen.
+MAX_STEM_CHARS = 40
+MIN_TITLE_CHARS = 10  # aunque el cliente sea largo, del titulo entran al menos estos caracteres
 _LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 _BLOCKED_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa", ".localdomain", ".intranet", ".corp")
 
@@ -94,9 +97,12 @@ def validate_url(raw: str, *, resolve: bool = True, resolver: Callable | None = 
 def build_source_name(title: str | None, client_ref: str | None, suffix: str = ".mp3") -> str:
     """Nombre del audio para emparejar con su .txt de oraciones: '<cliente>__<titulo>.mp3' (o solo '<titulo>.mp3').
 
-    El titulo se pasa a ASCII sin tildes y a [A-Za-z0-9_-]; si queda vacio se usa 'audio'.
+    El titulo se pasa a ASCII sin tildes y SOLO letras, numeros y '_' (cualquier otra cosa, incluido '-', pasa a '_');
+    se recorta para que '<cliente>__<titulo>' no pase de MAX_STEM_CHARS. Si queda vacio se usa 'audio'.
     """
     ascii_title = unicodedata.normalize("NFKD", title or "").encode("ascii", "ignore").decode("ascii")
-    stem = re.sub(r"[^A-Za-z0-9_-]+", "_", ascii_title)
-    stem = re.sub(r"_+", "_", stem).strip("_-")[:MAX_TITLE_CHARS].strip("_-") or "audio"
-    return f"{client_ref}__{stem}{suffix}" if client_ref else f"{stem}{suffix}"
+    stem = re.sub(r"[^A-Za-z0-9]+", "_", ascii_title).strip("_")
+    prefix = f"{client_ref}__" if client_ref else ""
+    room = max(MIN_TITLE_CHARS, MAX_STEM_CHARS - len(prefix))
+    stem = stem[:room].strip("_") or "audio"
+    return f"{prefix}{stem}{suffix}"

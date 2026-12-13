@@ -88,6 +88,7 @@ def test_resolve_false_only_checks_the_text():
     ("Bank Loan Basics", None, "Bank_Loan_Basics.mp3"),
     ("Cómo pedir un préstamo: ¡fácil!", "a014", "a014__Como_pedir_un_prestamo_facil.mp3"),
     ("  --a///b\\c..d--  ", None, "a_b_c_d.mp3"),
+    ("bank-loan basics", "a014", "a014__bank_loan_basics.mp3"),
     ("日本語のタイトル", "a014", "a014__audio.mp3"),
     ("", None, "audio.mp3"),
     (None, "x", "x__audio.mp3"),
@@ -97,7 +98,20 @@ def test_source_name_is_safe_and_matches_the_naming_convention(title, client, ex
     assert build_source_name(title, client) == expected
 
 
-def test_source_name_truncates_the_title():
-    name = build_source_name("palabra " * 40, "a014")
-    stem = name[len("a014__"):-len(".mp3")]
-    assert len(stem) <= links.MAX_TITLE_CHARS and not stem.endswith("_")
+def test_source_name_never_leaves_a_dash_next_to_underscores():
+    # el caso real de la prueba: "...your brain - Anna Rothschi" daba "..._-_Anna_..." y Telegram lo cambiaba
+    name = build_source_name("What staying up all night does to your brain - Anna Rothschi", "prueba04")
+    assert "-" not in name and "__" not in name[len("prueba04__"):]
+
+
+@pytest.mark.parametrize("client", [None, "a014", "prueba04", "x" * 20])
+def test_source_name_stem_stays_short_enough(client):
+    name = build_source_name("What staying up all night does to your brain - Anna Rothschi", client)
+    stem = name[:-len(".mp3")]
+    assert len(stem) <= links.MAX_STEM_CHARS and not stem.endswith("_")
+    assert stem.startswith(f"{client}__" if client else "What_staying")
+
+
+def test_source_name_with_a_very_long_client_still_keeps_a_piece_of_the_title():
+    name = build_source_name("Bank Loan Basics for Everyone", "c" * 64)
+    assert name == "c" * 64 + "__Bank_Loan" + ".mp3"  # MIN_TITLE_CHARS = 10 -> 'Bank_Loan_' sin el '_' final
