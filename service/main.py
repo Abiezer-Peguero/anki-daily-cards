@@ -10,6 +10,7 @@ Endpoints:
     POST /jobs/transcribir       (X-API-Key) sube un audio/video (multipart, campo 'file') -> transcripcion .txt
     POST /jobs/transcribir-inbox (X-API-Key) pide por NOMBRE un audio que ya esta en INBOX_DIR -> transcripcion .txt
     POST /jobs/descargar         (X-API-Key) descarga el audio de un enlace https y lo transcribe, en un solo trabajo
+    GET  /jobs/{job_id}/prompt   (X-API-Key) el prompt de arranque listo (plantilla + mazo + cantidad + transcripcion) de una transcripcion
     POST /telegram/recibir       (X-API-Key) siguiente mensaje del operador por Telegram, de texto o un documento .txt
                                  (lo confirma al entregarlo; a un documento le agrega de quien es: `match`)
     GET  /jobs/pendientes        (X-API-Key) transcripciones terminadas que esperan su archivo de oraciones
@@ -33,6 +34,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 from starlette.datastructures import UploadFile
 
+from anki_pipeline.decks import resolve_deck
+from anki_pipeline.prompt import build_prompt
 from service import antivirus, inbox, links, pending, pipeline, settings, telegram
 from service.jobs import FAILED, SUCCEEDED, Job, JobStore
 from service.security import require_api_key
@@ -77,12 +80,29 @@ class ArmarRequest(BaseModel):
                                                "(la que devolvio `match.source_job`). Con eso deja de estar pendiente")
 
 
+_DECK_DESC = ("Opcional: alias del mazo para el que se van a preparar las oraciones (ver config.DECKS). Se valida al pedir el "
+              f"trabajo y se usa en el prompt de arranque (por defecto '{settings.DEFAULT_DECK}')")
+_COUNT_DESC = f"Opcional: cuantas oraciones pedir en el prompt de arranque (por defecto {settings.DEFAULT_SENTENCES})"
+
+
+def _deck_alias(deck: str | None) -> str | None:
+    """Alias del mazo en minusculas, o 422 con la lista de mazos validos (antes de gastar GPU en transcribir)."""
+    if deck is None or not deck.strip():
+        return None
+    try:
+        return resolve_deck(deck)[0]
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 class TranscribirInboxRequest(BaseModel):
     file_name: str = Field(min_length=1, max_length=settings.MAX_FILE_NAME_CHARS,
                            description="Nombre EXACTO del audio dentro de la carpeta de entrada (solo el nombre, sin ruta)")
     language: str = Field(default="en", description="en, es... o auto")
     client_ref: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
                                    description="Referencia opcional (ej. id del alumno) que se devuelve tal cual")
+    deck: str | None = Field(default=None, max_length=40, description=_DECK_DESC)
+    n_sentences: int | None = Field(default=None, ge=1, le=settings.MAX_LINES, description=_COUNT_DESC)
 
     @field_validator("language")
     @classmethod
@@ -99,6 +119,8 @@ class DescargarRequest(BaseModel):
     language: str = Field(default="en", description="en, es... o auto")
     client_ref: str | None = Field(default=None, max_length=64, pattern=r"^[A-Za-z0-9_-]+$",
                                    description="Referencia opcional (ej. id del alumno) que se devuelve tal cual")
+    deck: str | None = Field(default=None, max_length=40, description=_DECK_DESC)
+    n_sentences: int | None = Field(default=None, ge=1, le=settings.MAX_LINES, description=_COUNT_DESC)
 
     @field_validator("language")
     @classmethod
@@ -298,9 +320,11 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
                                               max_bytes=settings.max_upload_bytes())
         except inbox.InboxError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        deck = _deck_alias(body.deck)
         st: JobStore = request.app.state.store
-        job = st.create("transcribir", client_ref=body.client_ref, language=body.language,
-                        input_file=f"entrada{source.suffix.lower()}", source_name=source.name)
+        job = st.create("transcribir", client_ref=body.client_ref, language=body.language, deck=deck,
+                        n_sentences=body.n_sentences, input_file=f"entrada{source.suffix.lower()}",
+                        source_name=source.name)
         try:
             shutil.copyfile(source, st.job_dir(job.job_id) / job.input_file)
         except OSError as exc:  # por ejemplo, el archivo esta abierto o todavia se esta copiando
@@ -326,9 +350,10 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         except antivirus.AntivirusError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+        deck = _deck_alias(body.deck)
         st: JobStore = request.app.state.store
-        job = st.create("descargar", client_ref=body.client_ref, language=body.language,
-                        input_file=pipeline.DOWNLOAD_AUDIO_NAME)
+        job = st.create("descargar", client_ref=body.client_ref, language=body.language, deck=deck,
+                        n_sentences=body.n_sentences, input_file=pipeline.DOWNLOAD_AUDIO_NAME)
         (st.job_dir(job.job_id) / pipeline.LINK_FILE).write_text(url, encoding="utf-8")
         request.app.state.worker.submit(job.job_id)
         location = f"/jobs/{job.job_id}"
@@ -397,6 +422,31 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         media_type, name = RESULT_INFO.get(job.kind, ("application/octet-stream", "resultado_{id}"))
         filename = _apkg_name(job) if job.kind == "armar" else name.format(id=job_id)
         return FileResponse(path, media_type=media_type, filename=filename)
+
+    @app.get("/jobs/{job_id}/prompt", dependencies=[Depends(require_api_key)])
+    def job_prompt(job_id: str, request: Request) -> Response:
+        """El prompt de arranque listo para pegar en el modelo: la plantilla con el mazo, la cantidad y la transcripcion.
+
+        Usa el mazo y la cantidad con que se pidio la transcripcion (por defecto aula y 10). Solo para transcripciones
+        terminadas (subidas, por nombre o por enlace).
+        """
+        st: JobStore = request.app.state.store
+        job = st.get(job_id)
+        if job is None:
+            raise HTTPException(status_code=404, detail="Trabajo no encontrado.")
+        if job.kind not in pending.TRANSCRIPT_KINDS:
+            raise HTTPException(status_code=409, detail="El prompt de arranque solo existe para transcripciones.")
+        if job.status != SUCCEEDED or not job.result_file:
+            raise HTTPException(status_code=409, detail=f"El trabajo no tiene resultado (estado: {job.status}).")
+        path = st.job_dir(job_id) / job.result_file
+        if not path.is_file():
+            raise HTTPException(status_code=404, detail="La transcripcion ya no existe.")
+        try:
+            text = build_prompt(job.deck or settings.DEFAULT_DECK, job.n_sentences or settings.DEFAULT_SENTENCES,
+                                path.read_text(encoding="utf-8"))
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=500, detail=f"No se pudo armar el prompt de arranque: {exc}") from exc
+        return Response(content=text, media_type="text/plain; charset=utf-8")
 
     return app
 

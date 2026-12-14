@@ -19,6 +19,10 @@ AUDIO_EXTENSIONS = frozenset({
 UPLOAD_OVERHEAD_BYTES = 64 * 1024  # margen del formulario multipart sobre el tamano del archivo
 MAX_FILE_NAME_CHARS = 200  # largo maximo del nombre de un audio pedido por nombre
 
+# Prompt de arranque (etapa 6): mazo y cantidad cuando el pedido no los trae (los mismos valores por defecto del bot).
+DEFAULT_DECK = "aula"
+DEFAULT_SENTENCES = 10
+
 
 def load_env() -> None:
     """Carga PROJECT_ROOT/.env si existe. No pisa variables que ya estan definidas en el entorno."""
