@@ -1,0 +1,108 @@
+-- Fase 3: esquema de la base de datos del negocio (PostgreSQL 16 o superior).
+-- Convenciones: nombres y valores en minusculas; ids con IDENTITY; fechas con zona (timestamptz).
+
+CREATE EXTENSION IF NOT EXISTS btree_gist;  -- viene con la imagen oficial de Postgres; la usa la restriccion de entregas
+
+-- 1. planes (DF3-12): hoy una sola fila, el plan unico de RD$850
+CREATE TABLE planes (
+    id              integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    nombre          text          NOT NULL UNIQUE CHECK (nombre = lower(nombre)),
+    precio_mensual  numeric(10,2) NOT NULL CHECK (precio_mensual > 0),
+    moneda          char(3)       NOT NULL DEFAULT 'DOP' CHECK (moneda = upper(moneda)),
+    activo          boolean       NOT NULL DEFAULT true,
+    creado_en       timestamptz   NOT NULL DEFAULT now()
+);
+
+INSERT INTO planes (nombre, precio_mensual) VALUES ('unico', 850.00);
+
+-- 2. clientes (DF3-7, DF3-10): el id es la identidad real; el codigo es la etiqueta para archivos y comandos
+CREATE TABLE clientes (
+    id                  integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    codigo              text    NOT NULL UNIQUE CHECK (codigo ~ '^[a-z0-9_-]{1,64}$'),
+    token               uuid    NOT NULL UNIQUE DEFAULT gen_random_uuid(),  -- el unico identificador que sale en enlaces
+    nombre              text    NOT NULL CHECK (btrim(nombre) <> ''),
+    email               text    NOT NULL UNIQUE CHECK (email = lower(email) AND email ~ '^[^@[:space:]]+@[^@[:space:]]+$'),
+    cedula_hmac         text    NOT NULL UNIQUE CHECK (cedula_hmac ~ '^[0-9a-f]{64}$'),  -- HMAC-SHA256 en hex, nunca la cedula (C3)
+    plan_id             integer NOT NULL REFERENCES planes (id),
+    estado              text    NOT NULL DEFAULT 'activo' CHECK (estado IN ('activo', 'inactivo', 'cancelado', 'bloqueado')),
+    oraciones_por_lote  integer NOT NULL DEFAULT 10 CHECK (oraciones_por_lote > 0),
+    prueba_hasta        date,                                              -- fin de la prueba gratis; NULL = sin prueba
+    registrado_en       timestamptz NOT NULL DEFAULT now()
+);
+
+-- 3. pagos (DF3-5): el pago existe aunque todavia no se sepa de quien es (cliente_id vacio)
+CREATE TABLE pagos (
+    id                integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    cliente_id        integer REFERENCES clientes (id),
+    pagado_en         timestamptz   NOT NULL,
+    monto             numeric(10,2) NOT NULL CHECK (monto > 0),
+    nombre_en_correo  text,                  -- el nombre que trae el correo del banco, para enlazarlo a mano (P2)
+    referencia        text,
+    origen_id         text UNIQUE,           -- id del correo de origen: evita registrar dos veces el mismo pago
+    registrado_en     timestamptz   NOT NULL DEFAULT now()
+);
+CREATE INDEX pagos_cliente_idx ON pagos (cliente_id, pagado_en DESC);
+
+-- 4. contenidos (DF3-3, DF3-13): una fuente de oraciones. cliente_id vacio = contenido de clase (de todos)
+CREATE TABLE contenidos (
+    id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    cliente_id   integer REFERENCES clientes (id),
+    titulo       text   NOT NULL CHECK (btrim(titulo) <> ''),
+    origen       text   NOT NULL CHECK (origen IN ('audio', 'enlace', 'texto')),
+    enlace       text,
+    deck_alias   text   NOT NULL CHECK (btrim(deck_alias) <> ''),   -- primera linea del .txt: @deck: <alias> (P6 sigue abierto)
+    estado       text   NOT NULL DEFAULT 'en_cola'
+                 CHECK (estado IN ('en_cola', 'procesando', 'listo', 'completado', 'descartado')),
+    recibido_en  timestamptz NOT NULL DEFAULT now(),                -- fija el orden de llegada (F2)
+    CHECK (origen <> 'enlace' OR enlace IS NOT NULL),
+    CHECK (cliente_id IS NOT NULL OR estado <> 'completado')        -- el contenido de clase nunca se "completa" para todos
+);
+CREATE INDEX contenidos_cola_idx ON contenidos (cliente_id, estado, recibido_en, id);
+
+-- 5. oraciones: una fila por oracion; el .txt se arma desde aqui con el formato de siempre
+CREATE TABLE oraciones (
+    id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    contenido_id  bigint  NOT NULL REFERENCES contenidos (id),
+    posicion      integer NOT NULL CHECK (posicion > 0),
+    ingles        text    NOT NULL CHECK (btrim(ingles) <> '' AND position('|' IN ingles) = 0),
+    espanol       text    NOT NULL CHECK (btrim(espanol) <> '' AND position('|' IN espanol) = 0),
+    UNIQUE (contenido_id, posicion)
+);
+
+-- 6. entregas (DF3-8, DF3-10): cada lote que se genera para un cliente es un rango de oraciones de UN contenido.
+--    Los lotes no se cortan de antemano: se calculan al generar, con oraciones_por_lote del cliente.
+CREATE TABLE entregas (
+    id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    cliente_id        integer NOT NULL REFERENCES clientes (id),
+    numero_lote       integer NOT NULL CHECK (numero_lote > 0),         -- el numero de `enviar <codigo> <lote>`
+    contenido_id      bigint  NOT NULL,
+    desde_pos         integer NOT NULL,
+    hasta_pos         integer NOT NULL,
+    n_oraciones       integer GENERATED ALWAYS AS (hasta_pos - desde_pos + 1) STORED,
+    cierra_contenido  boolean NOT NULL DEFAULT false,                   -- ultimo lote de ese contenido para ese cliente
+    estado            text    NOT NULL DEFAULT 'generado' CHECK (estado IN ('generado', 'enviado', 'descartado')),
+    generado_en       timestamptz NOT NULL DEFAULT now(),
+    enviado_en        timestamptz,
+    CHECK (hasta_pos >= desde_pos),
+    CHECK ((estado = 'enviado') = (enviado_en IS NOT NULL)),
+    FOREIGN KEY (contenido_id, desde_pos) REFERENCES oraciones (contenido_id, posicion),
+    FOREIGN KEY (contenido_id, hasta_pos) REFERENCES oraciones (contenido_id, posicion),
+    -- una oracion no se entrega dos veces al mismo cliente, ni por un error del programa
+    EXCLUDE USING gist (cliente_id WITH =, contenido_id WITH =, int4range(desde_pos, hasta_pos, '[]') WITH &&)
+        WHERE (estado <> 'descartado')
+);
+-- el numero de lote es unico por cliente, y se puede reutilizar si el lote se descarta y se regenera
+CREATE UNIQUE INDEX entregas_numero_lote_uq ON entregas (cliente_id, numero_lote) WHERE estado <> 'descartado';
+
+-- 7. mensajes (DF3-11, G3): textos fijos que se editan con SQL, sin tocar codigo. {nombre} se reemplaza al enviar.
+CREATE TABLE mensajes (
+    clave           text PRIMARY KEY CHECK (clave ~ '^[a-z0-9_]+$'),
+    texto           text NOT NULL CHECK (btrim(texto) <> ''),
+    actualizado_en  timestamptz NOT NULL DEFAULT now()
+);
+
+INSERT INTO mensajes (clave, texto) VALUES
+    ('ultimo_lote',
+     'Hola {nombre}. Este archivo es el último de todo el contenido generado hasta ahora. Si quieres más oraciones, envíanos otro enlace o, mejor, el audio de otro contenido.'),
+    ('contenido_en_cola',
+     'Hola {nombre}. Ya tienes contenido en cola: primero debes recibir todo ese contenido antes de solicitar uno nuevo.');
