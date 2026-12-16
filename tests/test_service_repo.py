@@ -1,9 +1,10 @@
-"""Pruebas del acceso a la base de datos (DF3-3, DF3-8 a DF3-11, DF3-13, DF3-19, DF3-20, DF3-27 a DF3-31).
+"""Pruebas del acceso a la base de datos (DF3-3, DF3-8 a DF3-11, DF3-13, DF3-20, DF3-27 a DF3-31, DF3-33, DF3-34).
 
 Usan una base APARTE, `anki_test`, dentro del mismo Postgres del compose: se crea con el DDL de db/init, se borra
 al terminar y nunca toca la base real. Si no hay Postgres (contenedor apagado o sin POSTGRES_PASSWORD) las pruebas
 se OMITEN con un aviso en vez de fallar. Todas las pruebas corren dentro de una transaccion que se deshace.
 """
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import psycopg
@@ -63,10 +64,12 @@ def conn(test_db):
 
 
 # ------------------------------------------------------------------ ayudas
-def cliente(conn, codigo="cristofer", cedula="001-1234567-8", n=10, email=None, estado=None):
+def cliente(conn, codigo="cristofer", cedula="001-1234567-8", n=10, email=None, estado=None, prueba="si"):
+    """`prueba="si"`: con la prueba gratis vigente (DF3-34), para que casi todas las pruebas tengan cobertura."""
     cid = repo.crear_cliente(
         conn, codigo=codigo, nombre=f"Cliente {codigo}", email=email or f"{codigo}@example.com",
         cedula=cedula, plan="unico", clave_hmac=KEY, oraciones_por_lote=n,
+        prueba_hasta=date.today() + timedelta(days=30) if prueba == "si" else prueba,  # noqa: DTZ011
     )
     if estado:
         conn.execute("UPDATE clientes SET estado = %s WHERE id = %s", (estado, cid))
@@ -475,3 +478,128 @@ def test_un_contenido_listo_no_espera_a_uno_anterior_que_aun_no_tiene_oraciones(
     b = contenido(conn, cid, 12, titulo="b")
     con_llegada(conn, b, "1 day")
     assert repo.siguiente_lote(conn, cid).contenido_id == b
+
+
+# ------------------------------------------------------------------ limite de pago (DF3-34)
+DIA = date(2026, 12, 1)  # un dia fijo: estas pruebas pasan `hoy` y no dependen del reloj
+
+
+def pago(conn, cliente_id, cuando, monto=850):
+    conn.execute("INSERT INTO pagos (cliente_id, pagado_en, monto) VALUES (%s, %s, %s)", (cliente_id, cuando, monto))
+
+
+def cliente_con_prueba_hasta(conn, hasta, n=10, codigo="cristofer"):
+    cid = cliente(conn, codigo, n=n, prueba=hasta)
+    return cid
+
+
+def test_sin_prueba_ni_pagos_no_hay_cobertura_ni_lote(conn):
+    cid = cliente(conn, prueba=None)
+    contenido(conn, cid, 12)
+    assert repo.vence_el(conn, cid) is None
+    assert repo.siguiente_lote(conn, cid, hoy=DIA) is None
+    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 0
+
+
+def test_vence_el_de_un_cliente_que_no_existe(conn):
+    with pytest.raises(repo.ClienteNoExiste):
+        repo.vence_el(conn, 999999)
+
+
+def test_un_pago_del_precio_del_plan_da_cobertura(conn):
+    cid = cliente(conn, prueba=None)
+    contenido(conn, cid, 12)
+    pago(conn, cid, "2026-12-01 10:00-04")
+    assert repo.vence_el(conn, cid) == date(2027, 1, 1)
+    assert repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 31)) is not None
+
+
+def test_un_pago_menor_al_precio_no_cuenta(conn):
+    cid = cliente(conn, prueba=None)
+    pago(conn, cid, "2026-12-01 10:00-04", monto=849.99)
+    assert repo.vence_el(conn, cid) is None
+
+
+def test_un_pago_de_varios_meses_suma_todos_sus_meses(conn):
+    cid = cliente(conn, prueba=None)
+    pago(conn, cid, "2026-12-01 10:00-04", monto=1700)  # dos veces el precio: dic y ene
+    assert repo.vence_el(conn, cid) == date(2027, 2, 1)
+    pago(conn, cid, "2026-12-20 10:00-04", monto=2550)  # tres meses mas, desde el fin del periodo vigente
+    assert repo.vence_el(conn, cid) == date(2027, 5, 1)
+
+
+def test_el_sobrante_de_un_pago_que_no_llega_a_otro_mes_no_suma(conn):
+    cid = cliente(conn, prueba=None)
+    pago(conn, cid, "2026-12-01 10:00-04", monto=1699.99)  # un mes y casi otro: por ahora cuenta un mes
+    assert repo.vence_el(conn, cid) == date(2027, 1, 1)
+
+
+def test_los_pagos_de_otro_cliente_o_sin_cliente_no_cuentan(conn):
+    cid = cliente(conn, "ana", cedula="001-1234567-8", prueba=None)
+    otro = cliente(conn, "luis", cedula="002-1234567-9", prueba=None)
+    pago(conn, otro, "2026-12-01 10:00-04")
+    pago(conn, None, "2026-12-01 10:00-04")  # pago del banco que aun no se enlazo a nadie (P2)
+    assert repo.vence_el(conn, cid) is None
+    assert repo.vence_el(conn, otro) == date(2027, 1, 1)
+
+
+def test_el_dia_del_pago_se_cuenta_en_la_hora_del_negocio(conn):
+    cid = cliente(conn, prueba=None)
+    pago(conn, cid, "2026-12-16 02:00+00")  # en UTC ya es 16 dic, en Santo Domingo todavia es 15 dic a las 22:00
+    assert repo.vence_el(conn, cid) == date(2027, 1, 15)
+
+
+def test_la_prueba_y_un_pago_anticipado_se_encadenan(conn):
+    cid = cliente(conn, prueba=date(2026, 12, 31))
+    assert repo.vence_el(conn, cid) == date(2027, 1, 1)
+    pago(conn, cid, "2026-12-20 12:00-04")
+    assert repo.vence_el(conn, cid) == date(2027, 2, 1)
+
+
+def test_vencido_no_genera_lote_aunque_falten_y_al_pagar_sigue_donde_se_quedo(conn):
+    cid = cliente_con_prueba_hasta(conn, date(2026, 12, 10))
+    c = contenido(conn, cid, 30)
+    primero = repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 10))  # el ultimo dia de la prueba todavia cubre
+    assert (primero.numero_lote, primero.desde_pos, primero.hasta_pos) == (1, 1, 10)
+    repo.marcar_enviado(conn, "cristofer", 1, hoy=date(2026, 12, 10))
+    assert repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 11)) is None  # vencio: faltan 2 lotes y no sale ninguno
+    assert estado_de(conn, "contenidos", c) == "listo"  # la cola se conserva
+    pago(conn, cid, "2026-12-15 09:00-04")
+    segundo = repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 15))
+    assert (segundo.numero_lote, segundo.desde_pos, segundo.hasta_pos) == (2, 11, 20)
+
+
+def test_un_lote_generado_sin_enviar_tampoco_sale_con_el_periodo_vencido(conn):
+    cid = cliente_con_prueba_hasta(conn, date(2026, 12, 10))
+    contenido(conn, cid, 30)
+    lote = repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 10))
+    assert repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 11)) is None  # ni siquiera devuelve el generado
+    with pytest.raises(repo.PeriodoVencido) as exc:
+        repo.marcar_enviado(conn, "cristofer", lote.numero_lote, hoy=date(2026, 12, 11))
+    assert exc.value.vence_el == date(2026, 12, 11)
+    assert estado_de(conn, "entregas", lote.entrega_id) == "generado"  # no cambio nada
+    pago(conn, cid, "2026-12-12 09:00-04")
+    mismo = repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 12))
+    assert (mismo.entrega_id, mismo.ya_generado) == (lote.entrega_id, True)
+    repo.marcar_enviado(conn, "cristofer", lote.numero_lote, hoy=date(2026, 12, 12))
+    assert estado_de(conn, "entregas", lote.entrega_id) == "enviado"
+
+
+def test_con_el_periodo_vencido_los_otros_errores_de_enviar_no_se_tapan(conn):
+    cid = cliente_con_prueba_hasta(conn, date(2026, 12, 10))
+    contenido(conn, cid, 5)
+    lote = repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 10))
+    repo.marcar_enviado(conn, "cristofer", lote.numero_lote, hoy=date(2026, 12, 10))
+    with pytest.raises(repo.LoteYaEnviado):
+        repo.marcar_enviado(conn, "cristofer", lote.numero_lote, hoy=date(2026, 12, 20))
+    with pytest.raises(repo.LoteNoExiste):
+        repo.marcar_enviado(conn, "cristofer", 99, hoy=date(2026, 12, 20))
+
+
+def test_sin_pasar_hoy_se_usa_el_dia_de_hoy_en_la_hora_del_negocio(conn):
+    ayer = datetime.now().astimezone().date() - timedelta(days=2)
+    cid = cliente(conn, prueba=ayer)
+    contenido(conn, cid, 12)
+    assert repo.siguiente_lote(conn, cid) is None
+    pago(conn, cid, datetime.now().astimezone())
+    assert repo.siguiente_lote(conn, cid) is not None

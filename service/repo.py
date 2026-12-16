@@ -1,4 +1,4 @@
-"""Acceso a la base de datos del negocio (Fase 3: DF3-3, DF3-8 a DF3-11, DF3-13, DF3-20, DF3-27 a DF3-31, DF3-33).
+"""Acceso a la base de datos del negocio (Fase 3: DF3-3, DF3-8 a DF3-11, DF3-13, DF3-20, DF3-27 a DF3-31, DF3-33, DF3-34).
 
 Cada funcion recibe una conexion abierta (service.db.connect, filas como diccionarios) y NO hace commit: quien
 llama decide cuando confirmar. Los errores esperados son excepciones propias; ninguna lleva datos sensibles.
@@ -15,6 +15,7 @@ from psycopg import errors
 
 from service.cedula import CedulaInvalida, hmac_cedula
 from service.lotes import siguiente_rango, simular
+from service.periodo import ZONA_NEGOCIO, calcular_vencimiento, esta_cubierto
 
 _UNIQUE_CAMPO = {
     "clientes_codigo_key": "codigo",
@@ -47,6 +48,14 @@ class LoteNoExiste(LookupError):
 
 class LoteYaEnviado(Exception):
     """Ese lote ya se envio: no se vuelve a enviar (DF3-8)."""
+
+
+class PeriodoVencido(Exception):
+    """El periodo de pago del cliente ya vencio: no se genera ni se envia nada hasta que pague (DF3-34)."""
+
+    def __init__(self, vence_el: date | None) -> None:
+        super().__init__("El periodo de pago del cliente esta vencido.")
+        self.vence_el = vence_el
 
 
 @dataclass(frozen=True)
@@ -112,6 +121,17 @@ def clientes_activos(conn: psycopg.Connection[Any]) -> list[int]:
     return [r["id"] for r in conn.execute("SELECT id FROM clientes WHERE estado = 'activo' ORDER BY id")]
 
 
+def vence_el(conn: psycopg.Connection[Any], cliente_id: int) -> date | None:
+    """Primer dia SIN cobertura de pago del cliente, o None si nunca la tuvo (DF3-34).
+
+    Sale de `prueba_hasta` y de sus pagos: cada uno cubre tantos meses como veces cabe el precio del plan (un pago
+    menor al precio no cuenta); no hay columna aparte.
+    """
+    if conn.execute("SELECT 1 FROM clientes WHERE id = %s", (cliente_id,)).fetchone() is None:
+        raise ClienteNoExiste("No existe ese cliente.")
+    return _vence_el(conn, cliente_id)
+
+
 # ------------------------------------------------------------------ contenidos y oraciones
 def crear_contenido(
     conn: psycopg.Connection[Any], *, cliente_id: int | None, titulo: str, origen: str, deck_alias: str,
@@ -164,10 +184,12 @@ def cargar_oraciones(conn: psycopg.Connection[Any], contenido_id: int, pares: Se
 
 
 # ------------------------------------------------------------------ lotes
-def siguiente_lote(conn: psycopg.Connection[Any], cliente_id: int) -> Lote | None:
+def siguiente_lote(conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None) -> Lote | None:
     """Genera el siguiente lote del cliente (estado 'generado') o devuelve None si no toca ninguno.
 
     - Cliente que no esta 'activo': None (DF3-28).
+    - Periodo de pago vencido (o sin cobertura): None, tambien si ya tenia un lote generado sin enviar (DF3-34).
+      `hoy` es el dia con que se compara (por defecto, el de hoy en la hora del negocio); la cola se conserva y sigue al pagar.
     - Si ya tiene un lote generado y sin enviar, devuelve ese mismo, no uno nuevo (DF3-27).
     - Contenido activo (DF3-31): el primero, por orden de llegada, que aun tiene oraciones sin entregar; vale su
       contenido propio 'listo' y el contenido de clase 'listo' recibido desde que el cliente se registro (DF3-20).
@@ -177,7 +199,7 @@ def siguiente_lote(conn: psycopg.Connection[Any], cliente_id: int) -> Lote | Non
     ).fetchone()
     if cli is None:
         raise ClienteNoExiste("No existe ese cliente.")
-    if cli["estado"] != "activo":
+    if cli["estado"] != "activo" or not esta_cubierto(_vence_el(conn, cliente_id), hoy or _hoy(conn)):
         return None
     pendiente = conn.execute(
         "SELECT id FROM entregas WHERE cliente_id = %s AND estado = 'generado' ORDER BY numero_lote LIMIT 1",
@@ -217,11 +239,12 @@ def siguiente_lote(conn: psycopg.Connection[Any], cliente_id: int) -> Lote | Non
     return _cargar_lote(conn, nuevo["id"], ya_generado=False)
 
 
-def marcar_enviado(conn: psycopg.Connection[Any], codigo: str, numero_lote: int) -> Lote:
+def marcar_enviado(conn: psycopg.Connection[Any], codigo: str, numero_lote: int, hoy: date | None = None) -> Lote:
     """Lo que hace `enviar <codigo> <lote>` una vez mandado el .apkg: deja el lote 'enviado' (DF3-8).
 
     Si el lote cierra un contenido propio del cliente, el contenido queda 'completado'.
-    Lanza ClienteNoExiste, LoteNoExiste o LoteYaEnviado sin cambiar nada.
+    Lanza ClienteNoExiste, LoteNoExiste, LoteYaEnviado o, con el periodo de pago vencido, PeriodoVencido (DF3-34),
+    sin cambiar nada. El lote ya generado queda esperando y se envia cuando el cliente pague.
     """
     cli = conn.execute(
         "SELECT id FROM clientes WHERE codigo = %s FOR UPDATE", (codigo.strip().lower(),)
@@ -236,6 +259,9 @@ def marcar_enviado(conn: psycopg.Connection[Any], codigo: str, numero_lote: int)
         raise LoteNoExiste("Ese cliente no tiene ese lote.")
     if entrega["estado"] == "enviado":
         raise LoteYaEnviado("Ese lote ya se envio.")
+    vence = _vence_el(conn, cli["id"])
+    if not esta_cubierto(vence, hoy or _hoy(conn)):
+        raise PeriodoVencido(vence)
     conn.execute("UPDATE entregas SET estado = 'enviado', enviado_en = now() WHERE id = %s", (entrega["id"],))
     lote = _cargar_lote(conn, entrega["id"], ya_generado=False)
     if lote.cierra_contenido:
@@ -277,6 +303,26 @@ def _bloquear_cliente(conn: psycopg.Connection[Any], cliente_id: int) -> None:
     """Bloquea la fila del cliente hasta el final de la transaccion: dos peticiones del mismo cliente no se cruzan."""
     if conn.execute("SELECT 1 FROM clientes WHERE id = %s FOR UPDATE", (cliente_id,)).fetchone() is None:
         raise ClienteNoExiste("No existe ese cliente.")
+
+
+def _hoy(conn: psycopg.Connection[Any]) -> date:
+    """El dia de hoy en la hora del negocio (la hora de la base de datos, la misma con que se cuentan los pagos)."""
+    return conn.execute("SELECT (now() AT TIME ZONE %s)::date AS hoy", (ZONA_NEGOCIO,)).fetchone()["hoy"]
+
+
+def _vence_el(conn: psycopg.Connection[Any], cliente_id: int) -> date | None:
+    cli = conn.execute("SELECT prueba_hasta FROM clientes WHERE id = %s", (cliente_id,)).fetchone()
+    dias = conn.execute(
+        """
+        SELECT (p.pagado_en AT TIME ZONE %s)::date AS dia, floor(p.monto / pl.precio_mensual)::int AS meses
+          FROM pagos p
+          JOIN clientes c ON c.id = p.cliente_id
+          JOIN planes pl ON pl.id = c.plan_id
+         WHERE p.cliente_id = %s AND p.monto >= pl.precio_mensual
+        """,
+        (ZONA_NEGOCIO, cliente_id),
+    ).fetchall()
+    return calcular_vencimiento(cli["prueba_hasta"], [(d["dia"], d["meses"]) for d in dias])
 
 
 def _cargar_lote(conn: psycopg.Connection[Any], entrega_id: int, *, ya_generado: bool) -> Lote:
