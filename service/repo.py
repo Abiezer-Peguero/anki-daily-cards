@@ -1,4 +1,4 @@
-"""Acceso a la base de datos del negocio (Fase 3: DF3-3, DF3-8 a DF3-11, DF3-13, DF3-19, DF3-20, DF3-27 a DF3-31).
+"""Acceso a la base de datos del negocio (Fase 3: DF3-3, DF3-8 a DF3-11, DF3-13, DF3-20, DF3-27 a DF3-31, DF3-33).
 
 Cada funcion recibe una conexion abierta (service.db.connect, filas como diccionarios) y NO hace commit: quien
 llama decide cuando confirmar. Los errores esperados son excepciones propias; ninguna lleva datos sensibles.
@@ -15,8 +15,6 @@ from psycopg import errors
 
 from service.cedula import CedulaInvalida, hmac_cedula
 from service.lotes import siguiente_rango, simular
-
-COLA = ("en_cola", "procesando", "listo")  # estados de un contenido propio que todavia no termina de entregarse
 
 _UNIQUE_CAMPO = {
     "clientes_codigo_key": "codigo",
@@ -41,10 +39,6 @@ class RegistroError(Exception):
 
 class ClienteNoExiste(LookupError):
     """No hay un cliente con ese id o codigo."""
-
-
-class ContenidoEnCola(Exception):
-    """El cliente ya tiene un contenido en cola: debe recibirlo todo antes de pedir otro (DF3-19, mensaje contenido_en_cola)."""
 
 
 class LoteNoExiste(LookupError):
@@ -123,17 +117,13 @@ def crear_contenido(
     conn: psycopg.Connection[Any], *, cliente_id: int | None, titulo: str, origen: str, deck_alias: str,
     enlace: str | None = None,
 ) -> int:
-    """Registra un contenido en cola. `cliente_id=None` es contenido de clase (de todos).
+    """Registra un contenido en la cola. `cliente_id=None` es contenido de clase (de todos).
 
-    Si el cliente ya tiene un contenido propio sin terminar de entregar lanza ContenidoEnCola y no guarda nada (DF3-19).
+    Siempre se acepta (DF3-33): el cliente puede mandar varios contenidos; quedan en su cola y se entregan por orden
+    de llegada, uno activo a la vez (ver siguiente_lote).
     """
     if cliente_id is not None:
         _bloquear_cliente(conn, cliente_id)
-        en_cola = conn.execute(
-            "SELECT 1 FROM contenidos WHERE cliente_id = %s AND estado = ANY(%s) LIMIT 1", (cliente_id, list(COLA))
-        ).fetchone()
-        if en_cola is not None:
-            raise ContenidoEnCola("El cliente ya tiene un contenido en cola.")
     try:
         with conn.transaction():
             row = conn.execute(

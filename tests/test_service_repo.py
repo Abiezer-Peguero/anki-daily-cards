@@ -168,29 +168,28 @@ def test_clientes_activos_solo_lista_los_activos(conn):
     assert repo.clientes_activos(conn) == [a, c]
 
 
-# ------------------------------------------------------------------ contenidos (DF3-19)
-def test_segundo_contenido_propio_se_rechaza_y_no_se_guarda(conn):
+# ------------------------------------------------------------------ contenidos y cola (DF3-33)
+def test_un_cliente_puede_mandar_varios_contenidos_y_quedan_en_cola(conn):
     cid = cliente(conn)
-    contenido(conn, cid, 12)
-    with pytest.raises(repo.ContenidoEnCola):
-        repo.crear_contenido(conn, cliente_id=cid, titulo="otro", origen="texto", deck_alias="aula")
-    assert conn.execute("SELECT count(*) AS n FROM contenidos").fetchone()["n"] == 1
+    ids = [repo.crear_contenido(conn, cliente_id=cid, titulo=f"c{i}", origen="texto", deck_alias="aula")
+           for i in range(3)]
+    assert len(set(ids)) == 3
+    assert conn.execute("SELECT count(*) AS n FROM contenidos WHERE estado = 'en_cola'").fetchone()["n"] == 3
 
 
-def test_contenido_en_cola_sin_oraciones_tambien_bloquea(conn):
-    cid = cliente(conn)
-    repo.crear_contenido(conn, cliente_id=cid, titulo="uno", origen="enlace", deck_alias="blogs", enlace="https://example.com/v")
-    with pytest.raises(repo.ContenidoEnCola):
-        repo.crear_contenido(conn, cliente_id=cid, titulo="dos", origen="texto", deck_alias="aula")
-
-
-def test_otro_cliente_y_el_contenido_de_clase_no_se_bloquean(conn):
+def test_varios_clientes_y_contenido_de_clase_se_aceptan(conn):
     a = cliente(conn, "ana", cedula="00100000001")
     b = cliente(conn, "luis", cedula="00100000002")
     contenido(conn, a, 12)
     contenido(conn, b, 12)
     contenido(conn, None, 12, titulo="clase 1")
     contenido(conn, None, 12, titulo="clase 2")
+
+
+def registrado_antes(conn, codigo="cristofer", cedula="001-1234567-8"):
+    cid = cliente(conn, codigo, cedula=cedula)
+    conn.execute("UPDATE clientes SET registrado_en = now() - interval '10 days' WHERE id = %s", (cid,))
+    return cid
 
 
 def test_al_completar_un_contenido_el_cliente_puede_mandar_otro(conn):
@@ -409,24 +408,70 @@ def test_el_contenido_de_clase_nunca_se_completa_para_todos(conn):
     assert repo.siguiente_lote(conn, otro).contenido_id == clase  # los demas todavia lo reciben completo
 
 
-def test_se_entrega_en_orden_de_llegada_y_un_contenido_a_la_vez(conn):
-    cid = cliente(conn, n=10)
-    conn.execute("UPDATE clientes SET registrado_en = now() - interval '10 days' WHERE id = %s", (cid,))
-    clase = contenido(conn, None, 12, titulo="clase")
-    conn.execute("UPDATE contenidos SET recibido_en = now() - interval '2 days' WHERE id = %s", (clase,))
-    propio = contenido(conn, cid, 12, titulo="propio")
-    conn.execute("UPDATE contenidos SET recibido_en = now() - interval '3 days' WHERE id = %s", (propio,))
-    primero = repo.siguiente_lote(conn, cid)
-    assert primero.contenido_id == propio and primero.cierra_contenido
-    repo.marcar_enviado(conn, "cristofer", primero.numero_lote)
-    segundo = repo.siguiente_lote(conn, cid)
-    assert segundo.contenido_id == clase and segundo.numero_lote == 2  # el numero de lote sigue contando
-    assert (segundo.indice_en_contenido, segundo.total_lotes_contenido) == (1, 1)
-
-
 # ------------------------------------------------------------------ mensajes fijos (DF3-11, DF3-18)
 def test_mensajes_fijos_reemplazan_el_nombre(conn):
     assert "Ana" in repo.mensaje(conn, "ultimo_lote", "Ana") and "{nombre}" not in repo.mensaje(conn, "ultimo_lote", "Ana")
     assert repo.mensaje(conn, "contenido_en_cola", "Luis").startswith("Hola Luis.")
     with pytest.raises(LookupError):
         repo.mensaje(conn, "no_existe", "Ana")
+
+
+# ------------------------------------------------------------------ la cola del cliente (DF3-13, DF3-31, DF3-33)
+def con_llegada(conn, contenido_id, hace):
+    conn.execute("UPDATE contenidos SET recibido_en = now() - %s::interval WHERE id = %s", (hace, contenido_id))
+
+
+def lotes_de(conn, cliente_id, codigo):
+    """Genera y envia todo lo que toque. Devuelve (contenido_id, desde, hasta, numero_lote) de cada lote."""
+    salida = []
+    while (lote := repo.siguiente_lote(conn, cliente_id)) is not None:
+        repo.marcar_enviado(conn, codigo, lote.numero_lote)
+        salida.append((lote.contenido_id, lote.desde_pos, lote.hasta_pos, lote.numero_lote))
+        assert len(salida) < 100
+    return salida
+
+
+def test_la_cola_del_cliente_se_entrega_en_orden_de_llegada(conn):
+    cid = cliente(conn, n=10)
+    a = contenido(conn, cid, 12, titulo="a")
+    con_llegada(conn, a, "3 days")
+    b = contenido(conn, cid, 25, titulo="b")
+    con_llegada(conn, b, "2 days")
+    c = contenido(conn, cid, 7, titulo="c")
+    con_llegada(conn, c, "1 day")
+    assert lotes_de(conn, cid, "cristofer") == [(a, 1, 12, 1), (b, 1, 10, 2), (b, 11, 25, 3), (c, 1, 7, 4)]
+    assert [estado_de(conn, "contenidos", x) for x in (a, b, c)] == ["completado"] * 3
+
+
+def test_el_siguiente_contenido_no_empieza_hasta_terminar_el_anterior(conn):
+    cid = cliente(conn, n=10)
+    a = contenido(conn, cid, 25, titulo="a")
+    con_llegada(conn, a, "2 days")
+    b = contenido(conn, cid, 25, titulo="b")
+    con_llegada(conn, b, "1 day")
+    primero = repo.siguiente_lote(conn, cid)
+    repo.marcar_enviado(conn, "cristofer", primero.numero_lote)
+    segundo = repo.siguiente_lote(conn, cid)
+    assert (primero.contenido_id, segundo.contenido_id) == (a, a)  # sigue con a aunque b ya esta listo
+    assert estado_de(conn, "contenidos", b) == "listo"
+
+
+def test_clase_y_propio_comparten_la_cola_por_orden_de_llegada(conn):
+    cid = registrado_antes(conn)
+    clase = contenido(conn, None, 12, titulo="clase")
+    con_llegada(conn, clase, "3 days")
+    propio = contenido(conn, cid, 12, titulo="propio")
+    con_llegada(conn, propio, "2 days")
+    clase2 = contenido(conn, None, 12, titulo="clase 2")
+    con_llegada(conn, clase2, "1 day")
+    assert [x[0] for x in lotes_de(conn, cid, "cristofer")] == [clase, propio, clase2]
+
+
+def test_un_contenido_listo_no_espera_a_uno_anterior_que_aun_no_tiene_oraciones(conn):
+    # decision de Claude, revisable: un contenido sin procesar no frena al cliente
+    cid = cliente(conn)
+    a = repo.crear_contenido(conn, cliente_id=cid, titulo="a", origen="texto", deck_alias="aula")
+    con_llegada(conn, a, "2 days")
+    b = contenido(conn, cid, 12, titulo="b")
+    con_llegada(conn, b, "1 day")
+    assert repo.siguiente_lote(conn, cid).contenido_id == b
