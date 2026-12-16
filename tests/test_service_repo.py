@@ -1,0 +1,432 @@
+"""Pruebas del acceso a la base de datos (DF3-3, DF3-8 a DF3-11, DF3-13, DF3-19, DF3-20, DF3-27 a DF3-31).
+
+Usan una base APARTE, `anki_test`, dentro del mismo Postgres del compose: se crea con el DDL de db/init, se borra
+al terminar y nunca toca la base real. Si no hay Postgres (contenedor apagado o sin POSTGRES_PASSWORD) las pruebas
+se OMITEN con un aviso en vez de fallar. Todas las pruebas corren dentro de una transaccion que se deshace.
+"""
+from pathlib import Path
+
+import psycopg
+import pytest
+from psycopg.rows import dict_row
+
+from anki_pipeline.sentences import parse_sentences_file
+from service import db, repo, settings
+from service.cedula import hmac_cedula
+from service.settings import ConfigError
+
+TEST_DB = "anki_test"
+SCHEMA = Path(__file__).resolve().parents[1] / "db" / "init" / "001_schema.sql"
+KEY = b"k" * 32
+
+
+def nombre_de_prueba_seguro(real: str) -> str:
+    """La base de pruebas se borra al terminar: se niega a correr si la base real se llama igual."""
+    if real == TEST_DB:
+        raise RuntimeError(f"POSTGRES_DB se llama {TEST_DB}: las pruebas borrarian la base real.")
+    return TEST_DB
+
+
+def test_se_niega_a_correr_si_la_base_real_se_llama_como_la_de_pruebas():
+    with pytest.raises(RuntimeError):
+        nombre_de_prueba_seguro("anki_test")
+    assert nombre_de_prueba_seguro("anki_negocio") == "anki_test"
+
+
+@pytest.fixture(scope="session")
+def test_db():
+    settings.load_env()
+    nombre = nombre_de_prueba_seguro(db.real_db_name())
+    try:
+        admin = psycopg.connect(**db.connection_kwargs("postgres"), autocommit=True)
+    except (ConfigError, psycopg.OperationalError) as exc:
+        pytest.skip(f"No hay Postgres para estas pruebas ({type(exc).__name__}): corre 'docker compose up -d --wait'.")
+    with admin:
+        admin.execute(f"DROP DATABASE IF EXISTS {nombre} WITH (FORCE)")
+        admin.execute(f"CREATE DATABASE {nombre}")
+        try:
+            with psycopg.connect(**db.connection_kwargs(nombre), autocommit=True) as c:
+                c.execute(SCHEMA.read_text(encoding="utf-8"))
+            yield nombre
+        finally:
+            admin.execute(f"DROP DATABASE IF EXISTS {nombre} WITH (FORCE)")
+
+
+@pytest.fixture
+def conn(test_db):
+    c = psycopg.connect(**db.connection_kwargs(test_db), row_factory=dict_row)
+    try:
+        yield c
+    finally:
+        c.rollback()
+        c.close()
+
+
+# ------------------------------------------------------------------ ayudas
+def cliente(conn, codigo="cristofer", cedula="001-1234567-8", n=10, email=None, estado=None):
+    cid = repo.crear_cliente(
+        conn, codigo=codigo, nombre=f"Cliente {codigo}", email=email or f"{codigo}@example.com",
+        cedula=cedula, plan="unico", clave_hmac=KEY, oraciones_por_lote=n,
+    )
+    if estado:
+        conn.execute("UPDATE clientes SET estado = %s WHERE id = %s", (estado, cid))
+    return cid
+
+
+def contenido(conn, cliente_id, total, alias="aula", titulo="tema"):
+    cid = repo.crear_contenido(conn, cliente_id=cliente_id, titulo=titulo, origen="texto", deck_alias=alias)
+    repo.cargar_oraciones(conn, cid, [(f"Sentence {i}.", f"Oracion {i}.") for i in range(1, total + 1)])
+    return cid
+
+
+def enviar_todo(conn, cliente_id, codigo):
+    """Genera y marca como enviados todos los lotes hasta que no quede nada. Devuelve (desde, hasta, cierra)."""
+    rangos = []
+    while (lote := repo.siguiente_lote(conn, cliente_id)) is not None:
+        repo.marcar_enviado(conn, codigo, lote.numero_lote)
+        rangos.append((lote.desde_pos, lote.hasta_pos, lote.cierra_contenido))
+        assert len(rangos) < 100  # corta un bucle infinito si algo falla
+    return rangos
+
+
+def estado_de(conn, tabla, id_):
+    return conn.execute(f"SELECT estado FROM {tabla} WHERE id = %s", (id_,)).fetchone()["estado"]
+
+
+# ------------------------------------------------------------------ conexion
+def test_connect_confirma_sin_error_y_deshace_con_error(test_db):
+    try:
+        with db.connect(test_db) as c:
+            c.execute("INSERT INTO mensajes (clave, texto) VALUES ('zz_confirma', 'x')")
+        with pytest.raises(RuntimeError), db.connect(test_db) as c:
+            c.execute("INSERT INTO mensajes (clave, texto) VALUES ('zz_deshace', 'x')")
+            raise RuntimeError("falla a proposito")
+        with db.connect(test_db) as c:
+            claves = {r["clave"] for r in c.execute("SELECT clave FROM mensajes WHERE clave LIKE 'zz\\_%'")}
+        assert claves == {"zz_confirma"}
+    finally:
+        with db.connect(test_db) as c:
+            c.execute("DELETE FROM mensajes WHERE clave LIKE 'zz\\_%'")
+
+
+# ------------------------------------------------------------------ clientes
+def test_crear_cliente_guarda_en_minusculas_y_solo_el_hmac(conn):
+    cid = repo.crear_cliente(
+        conn, codigo=" Cristofer ", nombre="Cristofer P.", email="Cristofer@Example.COM",
+        cedula="001-1234567-8", plan="Unico", clave_hmac=KEY,
+    )
+    fila = conn.execute("SELECT * FROM clientes WHERE id = %s", (cid,)).fetchone()
+    assert fila["codigo"] == "cristofer" and fila["email"] == "cristofer@example.com"
+    assert fila["cedula_hmac"] == hmac_cedula("00112345678", KEY)
+    assert all("00112345678" not in str(valor) for valor in fila.values())  # la cedula no esta en ningun campo
+    assert fila["oraciones_por_lote"] == 10 and fila["estado"] == "activo"
+
+
+def test_misma_cedula_en_otro_formato_se_rechaza(conn):
+    cliente(conn, "ana", cedula="001-1234567-8")
+    with pytest.raises(repo.RegistroError) as exc:
+        cliente(conn, "luis", cedula="00112345678")
+    assert exc.value.campo == "cedula"
+    assert conn.execute("SELECT count(*) AS n FROM clientes").fetchone()["n"] == 1  # y la conexion sigue sirviendo
+
+
+def test_codigo_y_email_repetidos_se_rechazan(conn):
+    cliente(conn, "ana", cedula="00100000001", email="ana@example.com")
+    with pytest.raises(repo.RegistroError) as exc:
+        cliente(conn, "ANA", cedula="00100000002", email="otra@example.com")
+    assert exc.value.campo == "codigo"
+    with pytest.raises(repo.RegistroError) as exc:
+        cliente(conn, "luis", cedula="00100000003", email="ANA@example.com")
+    assert exc.value.campo == "email"
+
+
+@pytest.mark.parametrize("campo, kwargs", [
+    ("codigo", {"codigo": "jose perez"}),
+    ("email", {"email": "sin-arroba"}),
+    ("oraciones_por_lote", {"n": 0}),
+])
+def test_datos_invalidos_dicen_cual_campo(conn, campo, kwargs):
+    with pytest.raises(repo.RegistroError) as exc:
+        cliente(conn, **{"codigo": "ana", **kwargs})
+    assert exc.value.campo == campo
+
+
+def test_cedula_invalida_y_plan_inexistente(conn):
+    with pytest.raises(repo.RegistroError) as exc:
+        cliente(conn, "ana", cedula="123")
+    assert exc.value.campo == "cedula"
+    with pytest.raises(repo.RegistroError) as exc:
+        repo.crear_cliente(conn, codigo="ana", nombre="Ana", email="ana@example.com", cedula="00112345678",
+                           plan="premium", clave_hmac=KEY)
+    assert exc.value.campo == "plan"
+
+
+def test_clientes_activos_solo_lista_los_activos(conn):
+    a = cliente(conn, "ana", cedula="00100000001")
+    cliente(conn, "luis", cedula="00100000002", estado="bloqueado")
+    c = cliente(conn, "rosa", cedula="00100000003")
+    assert repo.clientes_activos(conn) == [a, c]
+
+
+# ------------------------------------------------------------------ contenidos (DF3-19)
+def test_segundo_contenido_propio_se_rechaza_y_no_se_guarda(conn):
+    cid = cliente(conn)
+    contenido(conn, cid, 12)
+    with pytest.raises(repo.ContenidoEnCola):
+        repo.crear_contenido(conn, cliente_id=cid, titulo="otro", origen="texto", deck_alias="aula")
+    assert conn.execute("SELECT count(*) AS n FROM contenidos").fetchone()["n"] == 1
+
+
+def test_contenido_en_cola_sin_oraciones_tambien_bloquea(conn):
+    cid = cliente(conn)
+    repo.crear_contenido(conn, cliente_id=cid, titulo="uno", origen="enlace", deck_alias="blogs", enlace="https://example.com/v")
+    with pytest.raises(repo.ContenidoEnCola):
+        repo.crear_contenido(conn, cliente_id=cid, titulo="dos", origen="texto", deck_alias="aula")
+
+
+def test_otro_cliente_y_el_contenido_de_clase_no_se_bloquean(conn):
+    a = cliente(conn, "ana", cedula="00100000001")
+    b = cliente(conn, "luis", cedula="00100000002")
+    contenido(conn, a, 12)
+    contenido(conn, b, 12)
+    contenido(conn, None, 12, titulo="clase 1")
+    contenido(conn, None, 12, titulo="clase 2")
+
+
+def test_al_completar_un_contenido_el_cliente_puede_mandar_otro(conn):
+    cid = cliente(conn)
+    propio = contenido(conn, cid, 12)
+    enviar_todo(conn, cid, "cristofer")
+    assert estado_de(conn, "contenidos", propio) == "completado"
+    contenido(conn, cid, 12, titulo="segundo")
+
+
+def test_contenido_invalido_dice_cual_restriccion(conn):
+    cid = cliente(conn)
+    with pytest.raises(ValueError):
+        repo.crear_contenido(conn, cliente_id=cid, titulo="x", origen="enlace", deck_alias="aula")  # sin enlace
+    with pytest.raises(ValueError):
+        repo.crear_contenido(conn, cliente_id=cid, titulo="x", origen="video", deck_alias="aula")
+    with pytest.raises(repo.ClienteNoExiste):
+        repo.crear_contenido(conn, cliente_id=999999, titulo="x", origen="texto", deck_alias="aula")
+
+
+# ------------------------------------------------------------------ oraciones
+def test_cargar_oraciones_numera_desde_1_y_deja_el_contenido_listo(conn):
+    cid = cliente(conn)
+    con = repo.crear_contenido(conn, cliente_id=cid, titulo="t", origen="texto", deck_alias="aula")
+    assert estado_de(conn, "contenidos", con) == "en_cola"
+    assert repo.cargar_oraciones(conn, con, [("Hello there.", "Hola."), (" How are you? ", " Como estas? ")]) == 2
+    filas = conn.execute("SELECT posicion, ingles, espanol FROM oraciones WHERE contenido_id = %s ORDER BY posicion", (con,)).fetchall()
+    assert [(f["posicion"], f["ingles"], f["espanol"]) for f in filas] == [
+        (1, "Hello there.", "Hola."), (2, "How are you?", "Como estas?"),
+    ]
+    assert estado_de(conn, "contenidos", con) == "listo"
+
+
+@pytest.mark.parametrize("pares", [
+    [],
+    [("", "Hola.")],
+    [("Hello.", "  ")],
+    [("Hello | there.", "Hola.")],
+    [("Hello.", "Hola | alla.")],
+])
+def test_cargar_oraciones_invalidas_no_guarda_nada(conn, pares):
+    cid = cliente(conn)
+    con = repo.crear_contenido(conn, cliente_id=cid, titulo="t", origen="texto", deck_alias="aula")
+    with pytest.raises(ValueError):
+        repo.cargar_oraciones(conn, con, pares)
+    assert conn.execute("SELECT count(*) AS n FROM oraciones").fetchone()["n"] == 0
+    assert estado_de(conn, "contenidos", con) == "en_cola"
+
+
+def test_no_se_cargan_oraciones_dos_veces(conn):
+    cid = cliente(conn)
+    con = contenido(conn, cid, 5)
+    with pytest.raises(ValueError):
+        repo.cargar_oraciones(conn, con, [("Another one.", "Otra.")])
+    with pytest.raises(ValueError):
+        repo.cargar_oraciones(conn, 999999, [("Hello.", "Hola.")])
+
+
+# ------------------------------------------------------------------ lotes (DF3-10)
+def test_75_oraciones_en_lotes_de_10(conn):
+    cid = cliente(conn, n=10)
+    con = contenido(conn, cid, 75)
+    rangos = enviar_todo(conn, cid, "cristofer")
+    assert rangos == [(1, 10, False), (11, 20, False), (21, 30, False), (31, 40, False), (41, 50, False),
+                      (51, 60, False), (61, 75, True)]
+    assert estado_de(conn, "contenidos", con) == "completado"
+    numeros = [r["numero_lote"] for r in conn.execute("SELECT numero_lote FROM entregas ORDER BY numero_lote")]
+    assert numeros == [1, 2, 3, 4, 5, 6, 7]
+    assert repo.siguiente_lote(conn, cid) is None
+
+
+def test_70_oraciones_en_lotes_de_15(conn):
+    cid = cliente(conn, n=15)
+    contenido(conn, cid, 70)
+    assert enviar_todo(conn, cid, "cristofer") == [(1, 15, False), (16, 30, False), (31, 45, False), (46, 70, True)]
+
+
+def test_cada_cliente_tiene_su_propio_tamano_de_lote(conn):
+    a = cliente(conn, "ana", cedula="00100000001", n=10)
+    b = cliente(conn, "luis", cedula="00100000002", n=15)
+    contenido(conn, a, 40)
+    contenido(conn, b, 40)
+    assert repo.siguiente_lote(conn, a).n_oraciones == 10
+    assert repo.siguiente_lote(conn, b).n_oraciones == 15
+
+
+def test_menos_de_un_lote_se_envia_como_ultimo(conn):
+    cid = cliente(conn, n=10)
+    contenido(conn, cid, 7)
+    assert enviar_todo(conn, cid, "cristofer") == [(1, 7, True)]
+
+
+def test_los_datos_del_pie_del_mensaje(conn):
+    cid = cliente(conn, n=10)
+    contenido(conn, cid, 75)
+    primero = repo.siguiente_lote(conn, cid)
+    assert (primero.codigo, primero.cliente_id, primero.numero_lote) == ("cristofer", cid, 1)
+    assert (primero.indice_en_contenido, primero.total_lotes_contenido, primero.faltan_despues) == (1, 7, 65)
+    repo.marcar_enviado(conn, "cristofer", 1)
+    for _ in range(5):
+        lote = repo.siguiente_lote(conn, cid)
+        repo.marcar_enviado(conn, "cristofer", lote.numero_lote)
+    ultimo = repo.siguiente_lote(conn, cid)
+    assert (ultimo.indice_en_contenido, ultimo.total_lotes_contenido, ultimo.faltan_despues) == (7, 7, 0)
+    assert ultimo.cierra_contenido and ultimo.n_oraciones == 15
+
+
+def test_lote_sin_enviar_no_se_regenera(conn):
+    cid = cliente(conn)
+    contenido(conn, cid, 40)
+    uno = repo.siguiente_lote(conn, cid)
+    otra_vez = repo.siguiente_lote(conn, cid)
+    assert uno.ya_generado is False and otra_vez.ya_generado is True
+    assert otra_vez.entrega_id == uno.entrega_id
+    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 1
+    repo.marcar_enviado(conn, "cristofer", uno.numero_lote)
+    assert repo.siguiente_lote(conn, cid).numero_lote == 2
+
+
+def test_cliente_que_no_esta_activo_no_recibe_lotes(conn):
+    cid = cliente(conn, estado="bloqueado")
+    contenido(conn, cid, 40)
+    assert repo.siguiente_lote(conn, cid) is None
+    with pytest.raises(repo.ClienteNoExiste):
+        repo.siguiente_lote(conn, 999999)
+
+
+def test_sin_contenido_no_hay_lote(conn):
+    assert repo.siguiente_lote(conn, cliente(conn)) is None
+
+
+def test_el_contenido_sin_oraciones_todavia_no_cuenta(conn):
+    cid = cliente(conn)
+    repo.crear_contenido(conn, cliente_id=cid, titulo="t", origen="texto", deck_alias="aula")
+    assert repo.siguiente_lote(conn, cid) is None
+
+
+# ------------------------------------------------------------------ enviar <codigo> <lote> (DF3-8)
+def test_marcar_enviado_deja_fecha_y_estado(conn):
+    cid = cliente(conn)
+    contenido(conn, cid, 40)
+    lote = repo.siguiente_lote(conn, cid)
+    enviado = repo.marcar_enviado(conn, "CRISTOFER", lote.numero_lote)  # el codigo no distingue mayusculas
+    assert enviado.estado == "enviado" and enviado.entrega_id == lote.entrega_id
+    fila = conn.execute("SELECT estado, enviado_en FROM entregas WHERE id = %s", (lote.entrega_id,)).fetchone()
+    assert fila["estado"] == "enviado" and fila["enviado_en"] is not None
+
+
+def test_no_se_envia_dos_veces_ni_un_lote_que_no_existe(conn):
+    cid = cliente(conn)
+    contenido(conn, cid, 40)
+    lote = repo.siguiente_lote(conn, cid)
+    repo.marcar_enviado(conn, "cristofer", lote.numero_lote)
+    with pytest.raises(repo.LoteYaEnviado):
+        repo.marcar_enviado(conn, "cristofer", lote.numero_lote)
+    with pytest.raises(repo.LoteNoExiste):
+        repo.marcar_enviado(conn, "cristofer", 99)
+    with pytest.raises(repo.ClienteNoExiste):
+        repo.marcar_enviado(conn, "nadie", 1)
+
+
+def test_el_lote_de_un_cliente_no_se_envia_con_el_codigo_de_otro(conn):
+    a = cliente(conn, "ana", cedula="00100000001")
+    cliente(conn, "luis", cedula="00100000002")
+    contenido(conn, a, 40)
+    lote = repo.siguiente_lote(conn, a)
+    with pytest.raises(repo.LoteNoExiste):
+        repo.marcar_enviado(conn, "luis", lote.numero_lote)
+
+
+# ------------------------------------------------------------------ el .txt (DF3-3, DF3-9)
+def test_el_txt_se_lee_con_el_lector_de_siempre(conn, tmp_path):
+    cid = cliente(conn, n=10)
+    contenido(conn, cid, 25, alias="blogs")
+    lote = repo.siguiente_lote(conn, cid)
+    texto = repo.armar_txt(conn, lote.entrega_id)
+    assert texto.startswith("@deck: blogs\n") and texto.endswith("\n")
+    archivo = tmp_path / "lote.txt"
+    archivo.write_text(texto, encoding="utf-8")
+    pares, avisos = parse_sentences_file(archivo)
+    assert avisos == []
+    assert [(p.english, p.spanish) for p in pares] == [(f"Sentence {i}.", f"Oracion {i}.") for i in range(1, 11)]
+
+
+def test_el_ultimo_lote_trae_todo_el_sobrante(conn):
+    cid = cliente(conn, n=10)
+    contenido(conn, cid, 15)
+    lote = repo.siguiente_lote(conn, cid)
+    assert lote.n_oraciones == 15
+    assert repo.armar_txt(conn, lote.entrega_id).count(" | ") == 15
+    with pytest.raises(repo.LoteNoExiste):
+        repo.armar_txt(conn, 999999)
+
+
+# ------------------------------------------------------------------ contenido de clase y orden de llegada (DF3-13, DF3-20, DF3-31)
+def test_cliente_nuevo_no_recibe_el_contenido_de_clase_anterior_a_su_registro(conn):
+    antiguo = cliente(conn, "antiguo", cedula="00100000001")
+    conn.execute("UPDATE clientes SET registrado_en = now() - interval '10 days' WHERE id = %s", (antiguo,))
+    viejo = contenido(conn, None, 20, titulo="clase vieja")
+    conn.execute("UPDATE contenidos SET recibido_en = now() - interval '5 days' WHERE id = %s", (viejo,))
+    nuevo = cliente(conn, "nuevo", cedula="00100000002")
+    assert repo.siguiente_lote(conn, nuevo) is None
+    assert repo.siguiente_lote(conn, antiguo).contenido_id == viejo
+    reciente = contenido(conn, None, 20, titulo="clase nueva")
+    assert repo.siguiente_lote(conn, nuevo).contenido_id == reciente
+
+
+def test_el_contenido_de_clase_nunca_se_completa_para_todos(conn):
+    cid = cliente(conn)
+    conn.execute("UPDATE clientes SET registrado_en = now() - interval '10 days' WHERE id = %s", (cid,))
+    clase = contenido(conn, None, 20, titulo="clase")
+    assert enviar_todo(conn, cid, "cristofer") == [(1, 10, False), (11, 20, True)]
+    assert estado_de(conn, "contenidos", clase) == "listo"
+    otro = cliente(conn, "otro", cedula="00100000002")
+    conn.execute("UPDATE clientes SET registrado_en = now() - interval '10 days' WHERE id = %s", (otro,))
+    assert repo.siguiente_lote(conn, otro).contenido_id == clase  # los demas todavia lo reciben completo
+
+
+def test_se_entrega_en_orden_de_llegada_y_un_contenido_a_la_vez(conn):
+    cid = cliente(conn, n=10)
+    conn.execute("UPDATE clientes SET registrado_en = now() - interval '10 days' WHERE id = %s", (cid,))
+    clase = contenido(conn, None, 12, titulo="clase")
+    conn.execute("UPDATE contenidos SET recibido_en = now() - interval '2 days' WHERE id = %s", (clase,))
+    propio = contenido(conn, cid, 12, titulo="propio")
+    conn.execute("UPDATE contenidos SET recibido_en = now() - interval '3 days' WHERE id = %s", (propio,))
+    primero = repo.siguiente_lote(conn, cid)
+    assert primero.contenido_id == propio and primero.cierra_contenido
+    repo.marcar_enviado(conn, "cristofer", primero.numero_lote)
+    segundo = repo.siguiente_lote(conn, cid)
+    assert segundo.contenido_id == clase and segundo.numero_lote == 2  # el numero de lote sigue contando
+    assert (segundo.indice_en_contenido, segundo.total_lotes_contenido) == (1, 1)
+
+
+# ------------------------------------------------------------------ mensajes fijos (DF3-11, DF3-18)
+def test_mensajes_fijos_reemplazan_el_nombre(conn):
+    assert "Ana" in repo.mensaje(conn, "ultimo_lote", "Ana") and "{nombre}" not in repo.mensaje(conn, "ultimo_lote", "Ana")
+    assert repo.mensaje(conn, "contenido_en_cola", "Luis").startswith("Hola Luis.")
+    with pytest.raises(LookupError):
+        repo.mensaje(conn, "no_existe", "Ana")
