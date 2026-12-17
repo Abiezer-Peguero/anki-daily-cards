@@ -2,6 +2,10 @@
 
     POST /clientes/{codigo}/lote   genera el siguiente lote del cliente (o devuelve el que ya esta generado sin
                                    enviar). Sin GPU y sin .apkg: solo reserva las oraciones en la base.
+    POST /clientes/{codigo}/lotes/{numero_lote}/enviado
+                                   marca ese lote como enviado (lo que hace `enviar <codigo> <lote>` al terminar).
+                                   404 si no existe el cliente o el lote; 409 si ya se envio o si el periodo de
+                                   pago esta vencido (el lote queda generado, esperando el pago).
 """
 from __future__ import annotations
 
@@ -23,6 +27,7 @@ log = logging.getLogger("anki.service")
 CodigoCliente = Annotated[
     str, Path(pattern=r"^[A-Za-z0-9_-]{1,64}$", description="Codigo del cliente (sin importar mayusculas)")
 ]
+NumeroLote = Annotated[int, Path(ge=1, le=100_000, description="Numero de lote del cliente (el de `enviar <codigo> <lote>`)")]
 
 
 @contextmanager
@@ -64,5 +69,28 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             "motivo": motivo,
             "vence_el": vence.isoformat() if vence is not None else None,
         }
+
+    @router.post("/clientes/{codigo}/lotes/{numero_lote}/enviado")
+    def lote_enviado(codigo: CodigoCliente, numero_lote: NumeroLote) -> dict[str, Any]:
+        """Deja el lote como enviado (DF3-8) y, si cierra un contenido del cliente, lo da por completado.
+        404: no existe el cliente o ese lote. 409 con `detail.motivo`: `lote_ya_enviado` o `periodo_vencido`
+        (con `vence_el`): en ese caso no cambia nada y el lote queda esperando hasta que el cliente pague."""
+        try:
+            with _base_o_503(), connect() as conn:
+                cliente_id = repo.id_por_codigo(conn, codigo)
+                lote = repo.marcar_enviado(conn, codigo, numero_lote)
+                vence = repo.vence_el(conn, cliente_id)
+        except (repo.ClienteNoExiste, repo.LoteNoExiste) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except repo.LoteYaEnviado as exc:
+            raise HTTPException(status_code=409, detail={"motivo": "lote_ya_enviado", "mensaje": str(exc)}) from exc
+        except repo.PeriodoVencido as exc:
+            detalle = {
+                "motivo": "periodo_vencido",
+                "mensaje": str(exc),
+                "vence_el": exc.vence_el.isoformat() if exc.vence_el is not None else None,
+            }
+            raise HTTPException(status_code=409, detail=detalle) from exc
+        return {"lote": _lote_a_json(lote), "vence_el": vence.isoformat() if vence is not None else None}
 
     return router
