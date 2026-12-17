@@ -11,6 +11,10 @@
                                    marca ese lote como enviado (lo que hace `enviar <codigo> <lote>` al terminar).
                                    404 si no existe el cliente o el lote; 409 si ya se envio o si el periodo de
                                    pago esta vencido (el lote queda generado, esperando el pago).
+    GET  /clientes/{codigo}/lotes/{numero_lote}/envio
+                                   solo lectura (DF3-38): lo que n8n necesita para mandar el correo de ese lote
+                                   (email, asunto, texto, job_id del .apkg). Mismos 404 y 409 que `enviado`, y 409
+                                   `apkg_no_listo` si el .apkg todavia no esta terminado.
 """
 from __future__ import annotations
 
@@ -68,6 +72,19 @@ def _apkg_vigente(store: JobStore, job_id: str | None) -> bool:
     if job.status in (QUEUED, RUNNING):
         return True
     return job.status == SUCCEEDED and bool(job.result_file) and (store.job_dir(job.job_id) / job.result_file).is_file()
+
+
+def _estado_apkg(store: JobStore, job_id: str | None) -> str:
+    """`listo` si el .apkg del lote esta terminado y su archivo sigue en disco; si no, por que no: `sin_trabajo`,
+    `sin_archivo` o el estado del trabajo (queued, running, failed)."""
+    job = store.get(job_id) if job_id else None
+    if job is None or job.kind != "armar":
+        return "sin_trabajo"
+    if job.status != SUCCEEDED:
+        return job.status
+    if job.result_file and (store.job_dir(job.job_id) / job.result_file).is_file():
+        return "listo"
+    return "sin_archivo"
 
 
 def _asegurar_apkg(conn: psycopg.Connection, store: JobStore, lote: repo.Lote, creados: list[str]) -> repo.Lote:
@@ -196,5 +213,39 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             }
             raise HTTPException(status_code=409, detail=detalle) from exc
         return {"lote": _lote_a_json(lote), "vence_el": vence.isoformat() if vence is not None else None}
+
+    @router.get("/clientes/{codigo}/lotes/{numero_lote}/envio")
+    def envio_del_lote(codigo: CodigoCliente, numero_lote: NumeroLote, request: Request) -> dict[str, Any]:
+        """Datos del correo de un lote (DF3-38), sin cambiar nada: `email`, `nombre`, `asunto`, `texto`,
+        `nombre_archivo` y `job_id` (el .apkg se baja de GET /jobs/{job_id}/result). n8n manda el correo y SOLO si
+        salio llama a POST .../enviado. 404: no existe el cliente o el lote. 409 con `detail.motivo`:
+        `lote_ya_enviado`, `periodo_vencido` (con `vence_el`) o `apkg_no_listo` (con `estado`)."""
+        try:
+            with _base_o_503(), connect() as conn:
+                datos = repo.preparar_envio(conn, codigo, numero_lote)
+                vence = repo.vence_el(conn, repo.id_por_codigo(conn, codigo))
+        except (repo.ClienteNoExiste, repo.LoteNoExiste) as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except repo.LoteYaEnviado as exc:
+            raise HTTPException(status_code=409, detail={"motivo": "lote_ya_enviado", "mensaje": str(exc)}) from exc
+        except repo.PeriodoVencido as exc:
+            detalle = {
+                "motivo": "periodo_vencido",
+                "mensaje": str(exc),
+                "vence_el": exc.vence_el.isoformat() if exc.vence_el is not None else None,
+            }
+            raise HTTPException(status_code=409, detail=detalle) from exc
+        lote = datos.lote
+        estado = _estado_apkg(request.app.state.store, lote.job_id)
+        if estado != "listo":
+            raise HTTPException(status_code=409, detail={
+                "motivo": "apkg_no_listo", "estado": estado,
+                "mensaje": "El .apkg de ese lote todavia no esta listo. Pidelo con POST /clientes/{codigo}/lote."})
+        return {
+            "codigo": lote.codigo, "nombre": lote.nombre, "email": datos.email, "numero_lote": lote.numero_lote,
+            "asunto": datos.asunto, "texto": datos.texto, "job_id": lote.job_id,
+            "nombre_archivo": f"{lote.codigo}_lote{lote.numero_lote}.apkg", "cierra_contenido": lote.cierra_contenido,
+            "vence_el": vence.isoformat() if vence is not None else None,
+        }
 
     return router

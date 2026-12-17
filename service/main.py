@@ -10,6 +10,7 @@ Endpoints:
     POST /clientes/{codigo}/lote (X-API-Key) genera el siguiente lote del cliente (ver service/negocio.py)
     POST /lotes/hoy              (X-API-Key) reparto diario: el lote del dia de cada cliente activo (ver service/negocio.py)
     POST /clientes/{codigo}/lotes/{numero_lote}/enviado (X-API-Key) marca el lote como enviado (ver service/negocio.py)
+    GET  /clientes/{codigo}/lotes/{numero_lote}/envio (X-API-Key) lo que n8n necesita para mandar el correo del lote (ver service/negocio.py)
     POST /jobs/armar             (X-API-Key) oraciones -> audios -> mazo .apkg. Responde 202 + job_id
     POST /jobs/transcribir       (X-API-Key) sube un audio/video (multipart, campo 'file') -> transcripcion .txt
     POST /jobs/transcribir-inbox (X-API-Key) pide por NOMBRE un audio que ya esta en INBOX_DIR -> transcripcion .txt

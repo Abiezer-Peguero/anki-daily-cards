@@ -293,15 +293,13 @@ def siguiente_lote(
     return _cargar_lote(conn, nuevo["id"], ya_generado=False)
 
 
-def marcar_enviado(conn: psycopg.Connection[Any], codigo: str, numero_lote: int, hoy: date | None = None) -> Lote:
-    """Lo que hace `enviar <codigo> <lote>` una vez mandado el .apkg: deja el lote 'enviado' (DF3-8).
-
-    Si el lote cierra un contenido propio del cliente, el contenido queda 'completado'.
-    Lanza ClienteNoExiste, LoteNoExiste, LoteYaEnviado o, con el periodo de pago vencido, PeriodoVencido (DF3-34),
-    sin cambiar nada. El lote ya generado queda esperando y se envia cuando el cliente pague.
-    """
+def _entrega_a_enviar(
+    conn: psycopg.Connection[Any], codigo: str, numero_lote: int, hoy: date | None, *, bloquear: bool,
+) -> tuple[int, int]:
+    """(id del cliente, id de la entrega) de un lote que todavia se puede enviar. Lo comparten `marcar_enviado` y
+    `preparar_envio`. Lanza ClienteNoExiste, LoteNoExiste, LoteYaEnviado o, con el periodo vencido, PeriodoVencido."""
     cli = conn.execute(
-        "SELECT id FROM clientes WHERE codigo = %s FOR UPDATE", (codigo.strip().lower(),)
+        "SELECT id FROM clientes WHERE codigo = %s" + (" FOR UPDATE" if bloquear else ""), (codigo.strip().lower(),)
     ).fetchone()
     if cli is None:
         raise ClienteNoExiste("No existe ese cliente.")
@@ -316,13 +314,47 @@ def marcar_enviado(conn: psycopg.Connection[Any], codigo: str, numero_lote: int,
     vence = _vence_el(conn, cli["id"])
     if not esta_cubierto(vence, hoy or _hoy(conn)):
         raise PeriodoVencido(vence)
-    conn.execute("UPDATE entregas SET estado = 'enviado', enviado_en = now() WHERE id = %s", (entrega["id"],))
-    lote = _cargar_lote(conn, entrega["id"], ya_generado=False)
+    return cli["id"], entrega["id"]
+
+
+def marcar_enviado(conn: psycopg.Connection[Any], codigo: str, numero_lote: int, hoy: date | None = None) -> Lote:
+    """Lo que hace `enviar <codigo> <lote>` una vez mandado el .apkg: deja el lote 'enviado' (DF3-8).
+
+    Si el lote cierra un contenido propio del cliente, el contenido queda 'completado'.
+    Lanza ClienteNoExiste, LoteNoExiste, LoteYaEnviado o, con el periodo de pago vencido, PeriodoVencido (DF3-34),
+    sin cambiar nada. El lote ya generado queda esperando y se envia cuando el cliente pague.
+    """
+    _, entrega_id = _entrega_a_enviar(conn, codigo, numero_lote, hoy, bloquear=True)
+    conn.execute("UPDATE entregas SET estado = 'enviado', enviado_en = now() WHERE id = %s", (entrega_id,))
+    lote = _cargar_lote(conn, entrega_id, ya_generado=False)
     if lote.cierra_contenido:
         conn.execute(
             "UPDATE contenidos SET estado = 'completado' WHERE id = %s AND cliente_id IS NOT NULL", (lote.contenido_id,)
         )
     return lote
+
+
+@dataclass(frozen=True)
+class Envio:
+    """Lo que n8n necesita para mandar el correo de un lote (DF3-38): a quien, con que texto y que archivo adjuntar."""
+
+    lote: Lote
+    email: str
+    asunto: str
+    texto: str
+
+
+def preparar_envio(conn: psycopg.Connection[Any], codigo: str, numero_lote: int, hoy: date | None = None) -> Envio:
+    """Datos del correo de un lote, SIN cambiar nada (solo lectura). Mismas reglas que `marcar_enviado`: lanza
+    ClienteNoExiste, LoteNoExiste, LoteYaEnviado o PeriodoVencido. El texto sale de `mensajes` (`correo_asunto` y
+    `correo_cuerpo`); si el lote cierra el contenido, se le agrega `ultimo_lote` como otro parrafo."""
+    cliente_id, entrega_id = _entrega_a_enviar(conn, codigo, numero_lote, hoy, bloquear=False)
+    lote = _cargar_lote(conn, entrega_id, ya_generado=False)
+    email = conn.execute("SELECT email FROM clientes WHERE id = %s", (cliente_id,)).fetchone()["email"]
+    texto = mensaje(conn, "correo_cuerpo", lote.nombre)
+    if lote.cierra_contenido:
+        texto += "\n\n" + mensaje(conn, "ultimo_lote", lote.nombre)
+    return Envio(lote, email, mensaje(conn, "correo_asunto", lote.nombre), texto)
 
 
 def armar_txt(conn: psycopg.Connection[Any], entrega_id: int) -> str:

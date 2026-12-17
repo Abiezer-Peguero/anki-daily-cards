@@ -548,3 +548,138 @@ def test_el_reparto_con_la_base_caida_es_503(make_client, es_miercoles):
     r = reparto(cliente_http)
     assert r.status_code == 503 and r.json()["detail"] == "La base de datos no responde."
     assert "clave-secreta" not in r.text
+
+
+# ------------------------------------------------------------------ GET /clientes/{codigo}/lotes/{n}/envio (DF3-38, etapa a)
+def envio(api, codigo="cristofer", numero=1, headers=HEADERS):
+    return api.get(f"/clientes/{codigo}/lotes/{numero}/envio", headers=headers)
+
+
+def lote_listo(api, conn, total=25, **kw):  # noqa: F811
+    """Un cliente con su lote 1 generado y su .apkg terminado en disco. Devuelve el job_id."""
+    cliente_con_lote_sin_job(conn, total, **kw)
+    job_id = pedir_lote(api).json()["lote"]["job_id"]
+    poner_estado(api, job_id, SUCCEEDED)
+    return job_id
+
+
+def estado_de_la_entrega(conn, numero=1):  # noqa: F811
+    return conn.execute("SELECT estado FROM entregas WHERE numero_lote = %s", (numero,)).fetchone()["estado"]
+
+
+def test_el_envio_pide_la_api_key(api):
+    assert envio(api, headers={}).status_code == 401
+    assert envio(api, headers={"X-API-Key": "otra"}).status_code == 401
+
+
+def test_el_envio_da_a_n8n_lo_que_necesita_para_mandar_el_correo(api, conn):  # noqa: F811
+    job_id = lote_listo(api, conn, email="Ana.Perez@Example.com")
+    r = envio(api)
+    assert r.status_code == 200
+    assert r.json() == {
+        "codigo": "cristofer", "nombre": "Cliente cristofer", "email": "ana.perez@example.com", "numero_lote": 1,
+        "asunto": "Tarjetas de Anki hoy",
+        "texto": "Hola Cliente cristofer. Adjunto tu paquete de tarjetas Anki de hoy: ábrelo con Anki para importarlo. "
+                 "Que lo disfrutes.",
+        "job_id": job_id, "nombre_archivo": "cristofer_lote1.apkg", "cierra_contenido": False,
+        "vence_el": (date.today() + timedelta(days=31)).isoformat(),  # noqa: DTZ011
+    }
+
+
+def test_el_envio_solo_lee_no_marca_nada(api, conn):  # noqa: F811
+    lote_listo(api, conn)
+    assert envio(api).status_code == 200 and envio(api).status_code == 200
+    assert estado_de_la_entrega(conn) == "generado"
+    assert conn.execute("SELECT count(*) AS n FROM entregas WHERE enviado_en IS NOT NULL").fetchone()["n"] == 0
+
+
+def test_el_ultimo_lote_del_contenido_agrega_el_aviso_de_ultimo_lote(api, conn):  # noqa: F811
+    lote_listo(api, conn, total=8)  # 8 < 2 x 10: un solo lote, que cierra el contenido
+    r = envio(api).json()
+    assert r["cierra_contenido"] is True
+    assert r["texto"].endswith("\n\n" + repo.mensaje(conn, "ultimo_lote", "Cliente cristofer"))
+    assert r["texto"].startswith("Hola Cliente cristofer. Adjunto tu paquete")
+
+
+def test_el_texto_sale_de_la_tabla_mensajes(api, conn):  # noqa: F811
+    lote_listo(api, conn)
+    conn.execute("UPDATE mensajes SET texto = 'Asunto para {nombre}' WHERE clave = 'correo_asunto'")
+    conn.execute("UPDATE mensajes SET texto = 'Cuerpo para {nombre}' WHERE clave = 'correo_cuerpo'")
+    r = envio(api).json()
+    assert (r["asunto"], r["texto"]) == ("Asunto para Cliente cristofer", "Cuerpo para Cliente cristofer")
+
+
+def test_el_codigo_se_acepta_en_mayusculas_en_el_envio(api, conn):  # noqa: F811
+    lote_listo(api, conn)
+    assert envio(api, "CRISTOFER").json()["codigo"] == "cristofer"
+
+
+def test_el_envio_de_un_cliente_o_un_lote_que_no_existen_es_404(api, conn):  # noqa: F811
+    lote_listo(api, conn)
+    assert envio(api, "nadie").status_code == 404
+    assert envio(api, numero=2).status_code == 404
+
+
+def test_el_envio_de_un_lote_ya_enviado_es_409(api, conn):  # noqa: F811
+    lote_listo(api, conn)
+    assert marcar(api).status_code == 200
+    r = envio(api)
+    assert r.status_code == 409 and r.json()["detail"]["motivo"] == "lote_ya_enviado"
+
+
+def test_el_envio_con_el_periodo_vencido_es_409_con_vence_el(api, conn):  # noqa: F811
+    lote_listo(api, conn)
+    conn.execute("UPDATE clientes SET prueba_hasta = %s", (date.today() - timedelta(days=2),))  # noqa: DTZ011
+    r = envio(api)
+    assert r.status_code == 409
+    assert r.json()["detail"] == {
+        "motivo": "periodo_vencido", "mensaje": "El periodo de pago del cliente esta vencido.",
+        "vence_el": (date.today() - timedelta(days=1)).isoformat(),  # noqa: DTZ011
+    }
+
+
+@pytest.mark.parametrize("estado", [QUEUED, RUNNING, FAILED])
+def test_el_envio_sin_el_apkg_terminado_es_409_con_el_estado_del_trabajo(api, conn, estado):  # noqa: F811
+    cliente_con_lote_sin_job(conn)
+    job_id = pedir_lote(api).json()["lote"]["job_id"]
+    poner_estado(api, job_id, estado)
+    r = envio(api)
+    assert r.status_code == 409
+    assert (r.json()["detail"]["motivo"], r.json()["detail"]["estado"]) == ("apkg_no_listo", estado)
+
+
+def test_el_envio_con_el_apkg_borrado_del_disco_es_409_sin_archivo(api, conn):  # noqa: F811
+    cliente_con_lote_sin_job(conn)
+    job_id = pedir_lote(api).json()["lote"]["job_id"]
+    poner_estado(api, job_id, SUCCEEDED, con_archivo=False)
+    assert envio(api).json()["detail"] == {
+        "motivo": "apkg_no_listo", "estado": "sin_archivo", "mensaje": envio(api).json()["detail"]["mensaje"]}
+
+
+def test_el_envio_de_un_lote_sin_trabajo_es_409_sin_trabajo(api, conn):  # noqa: F811
+    cid = cliente(conn)
+    contenido(conn, cid, 25)
+    repo.siguiente_lote(conn, cid)  # el lote existe, pero nadie le creo su .apkg
+    r = envio(api)
+    assert r.status_code == 409 and r.json()["detail"]["estado"] == "sin_trabajo"
+
+
+def test_despues_de_mandar_el_correo_marcar_enviado_sigue_funcionando(api, conn):  # noqa: F811
+    lote_listo(api, conn)
+    assert envio(api).status_code == 200
+    assert marcar(api).status_code == 200
+    assert estado_de_la_entrega(conn) == "enviado"
+
+
+def test_el_envio_con_la_base_caida_es_503(make_client):
+    cliente_http = make_client(conexion_que_falla(psycopg.OperationalError("clave-secreta 127.0.0.1")))
+    r = envio(cliente_http)
+    assert r.status_code == 503 and r.json()["detail"] == "La base de datos no responde."
+    assert "clave-secreta" not in r.text
+
+
+def test_el_envio_usa_el_correo_y_el_nombre_del_cliente_pedido_no_los_de_otro(api, conn):  # noqa: F811
+    lote_listo(api, conn, email="primero@example.com")
+    cliente(conn, "luis", cedula="002-1234567-9", email="segundo@example.com")  # el mas nuevo
+    r = envio(api).json()
+    assert (r["email"], r["nombre"], r["codigo"]) == ("primero@example.com", "Cliente cristofer", "cristofer")
