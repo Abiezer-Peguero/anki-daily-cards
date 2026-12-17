@@ -7,6 +7,7 @@ Documentacion interactiva: http://127.0.0.1:8000/docs
 Endpoints:
     GET  /health                 abierto, no toca la GPU
     GET  /db/health              (X-API-Key) comprueba que el servicio llega a Postgres: version y numero de tablas
+    POST /clientes/{codigo}/lote (X-API-Key) genera el siguiente lote del cliente (ver service/negocio.py)
     POST /jobs/armar             (X-API-Key) oraciones -> audios -> mazo .apkg. Responde 202 + job_id
     POST /jobs/transcribir       (X-API-Key) sube un audio/video (multipart, campo 'file') -> transcripcion .txt
     POST /jobs/transcribir-inbox (X-API-Key) pide por NOMBRE un audio que ya esta en INBOX_DIR -> transcripcion .txt
@@ -38,7 +39,7 @@ from starlette.datastructures import UploadFile
 
 from anki_pipeline.decks import resolve_deck
 from anki_pipeline.prompt import build_prompt
-from service import antivirus, db, inbox, links, pending, pipeline, settings, telegram
+from service import antivirus, db, inbox, links, negocio, pending, pipeline, settings, telegram
 from service.jobs import FAILED, SUCCEEDED, Job, JobStore
 from service.security import require_api_key
 from service.settings import ConfigError
@@ -238,6 +239,8 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
             "service": "anki-pipeline",
             "time_utc": datetime.now(timezone.utc).isoformat(),
         }
+
+    app.include_router(negocio.crear_router(connect))
 
     @app.get("/db/health", dependencies=[Depends(require_api_key)])
     def db_health() -> dict:

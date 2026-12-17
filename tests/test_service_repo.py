@@ -603,3 +603,27 @@ def test_sin_pasar_hoy_se_usa_el_dia_de_hoy_en_la_hora_del_negocio(conn):
     assert repo.siguiente_lote(conn, cid) is None
     pago(conn, cid, datetime.now().astimezone())
     assert repo.siguiente_lote(conn, cid) is not None
+
+
+# ------------------------------------------------------------------ id por codigo y motivo sin lote (DF3-35)
+def test_id_por_codigo_ignora_mayusculas_y_espacios(conn):
+    cid = cliente(conn)
+    assert repo.id_por_codigo(conn, " Cristofer ") == cid
+    with pytest.raises(repo.ClienteNoExiste):
+        repo.id_por_codigo(conn, "nadie")
+
+
+def test_motivo_sin_lote_distingue_inactivo_vencido_y_sin_contenido(conn):
+    inactivo = cliente(conn, "ana", cedula="001-1234567-8", estado="inactivo")
+    vencido = cliente(conn, "luis", cedula="002-1234567-9", prueba=None)
+    sin_contenido = cliente(conn, "rosa", cedula="003-1234567-0")
+    assert repo.motivo_sin_lote(conn, inactivo) == repo.MOTIVO_INACTIVO
+    assert repo.motivo_sin_lote(conn, vencido) == repo.MOTIVO_VENCIDO
+    assert repo.motivo_sin_lote(conn, sin_contenido) == repo.MOTIVO_SIN_CONTENIDO
+    with pytest.raises(repo.ClienteNoExiste):
+        repo.motivo_sin_lote(conn, 999999)
+
+
+def test_motivo_sin_lote_pone_inactivo_antes_que_vencido(conn):
+    cid = cliente(conn, prueba=None, estado="bloqueado")
+    assert repo.motivo_sin_lote(conn, cid) == repo.MOTIVO_INACTIVO

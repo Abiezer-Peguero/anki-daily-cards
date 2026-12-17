@@ -121,6 +121,14 @@ def clientes_activos(conn: psycopg.Connection[Any]) -> list[int]:
     return [r["id"] for r in conn.execute("SELECT id FROM clientes WHERE estado = 'activo' ORDER BY id")]
 
 
+def id_por_codigo(conn: psycopg.Connection[Any], codigo: str) -> int:
+    """Id del cliente con ese codigo (en minusculas, como se guarda). Lanza ClienteNoExiste."""
+    row = conn.execute("SELECT id FROM clientes WHERE codigo = %s", (codigo.strip().lower(),)).fetchone()
+    if row is None:
+        raise ClienteNoExiste("No existe ese cliente.")
+    return row["id"]
+
+
 def vence_el(conn: psycopg.Connection[Any], cliente_id: int) -> date | None:
     """Primer dia SIN cobertura de pago del cliente, o None si nunca la tuvo (DF3-34).
 
@@ -130,6 +138,26 @@ def vence_el(conn: psycopg.Connection[Any], cliente_id: int) -> date | None:
     if conn.execute("SELECT 1 FROM clientes WHERE id = %s", (cliente_id,)).fetchone() is None:
         raise ClienteNoExiste("No existe ese cliente.")
     return _vence_el(conn, cliente_id)
+
+
+MOTIVO_INACTIVO = "cliente_inactivo"
+MOTIVO_VENCIDO = "periodo_vencido"
+MOTIVO_SIN_CONTENIDO = "sin_contenido"
+
+
+def motivo_sin_lote(conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None) -> str:
+    """Por que `siguiente_lote` no dio nada (DF3-35): cliente_inactivo, periodo_vencido o sin_contenido.
+
+    Se llama justo despues de `siguiente_lote` devolver None, con la misma conexion.
+    """
+    cli = conn.execute("SELECT estado FROM clientes WHERE id = %s", (cliente_id,)).fetchone()
+    if cli is None:
+        raise ClienteNoExiste("No existe ese cliente.")
+    if cli["estado"] != "activo":
+        return MOTIVO_INACTIVO
+    if not esta_cubierto(_vence_el(conn, cliente_id), hoy or _hoy(conn)):
+        return MOTIVO_VENCIDO
+    return MOTIVO_SIN_CONTENIDO
 
 
 # ------------------------------------------------------------------ contenidos y oraciones
