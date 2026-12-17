@@ -6,6 +6,7 @@ Documentacion interactiva: http://127.0.0.1:8000/docs
 
 Endpoints:
     GET  /health                 abierto, no toca la GPU
+    GET  /db/health              (X-API-Key) comprueba que el servicio llega a Postgres: version y numero de tablas
     POST /jobs/armar             (X-API-Key) oraciones -> audios -> mazo .apkg. Responde 202 + job_id
     POST /jobs/transcribir       (X-API-Key) sube un audio/video (multipart, campo 'file') -> transcripcion .txt
     POST /jobs/transcribir-inbox (X-API-Key) pide por NOMBRE un audio que ya esta en INBOX_DIR -> transcripcion .txt
@@ -24,11 +25,12 @@ import dataclasses
 import logging
 import re
 import shutil
-from contextlib import asynccontextmanager
+from contextlib import AbstractContextManager, asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
+import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
@@ -36,9 +38,10 @@ from starlette.datastructures import UploadFile
 
 from anki_pipeline.decks import resolve_deck
 from anki_pipeline.prompt import build_prompt
-from service import antivirus, inbox, links, pending, pipeline, settings, telegram
+from service import antivirus, db, inbox, links, pending, pipeline, settings, telegram
 from service.jobs import FAILED, SUCCEEDED, Job, JobStore
 from service.security import require_api_key
+from service.settings import ConfigError
 from service.worker import Runner, Worker
 
 
@@ -206,8 +209,13 @@ def _public(job: Job, store: JobStore) -> dict:
 
 def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None = None,
                start_worker: bool = True,
-               telegram_client: Callable[[str], telegram.TelegramClient] | None = None) -> FastAPI:
-    """Fabrica de la app. Los argumentos existen para poder probarla con un store y un runner falsos."""
+               telegram_client: Callable[[str], telegram.TelegramClient] | None = None,
+               db_connect: Callable[[], AbstractContextManager[psycopg.Connection]] | None = None) -> FastAPI:
+    """Fabrica de la app. Los argumentos existen para poder probarla con un store y un runner falsos.
+
+    `db_connect` abre una conexion corta a Postgres (DF3-26); por defecto `service.db.connect`.
+    """
+    connect = db_connect or db.connect
 
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -230,6 +238,27 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
             "service": "anki-pipeline",
             "time_utc": datetime.now(timezone.utc).isoformat(),
         }
+
+    @app.get("/db/health", dependencies=[Depends(require_api_key)])
+    def db_health() -> dict:
+        """Comprueba que el servicio llega a la base: devuelve la version de Postgres y cuantas tablas hay.
+
+        503 si falta configuracion o la base no responde. El detalle del error va al registro del servicio,
+        nunca en la respuesta (ni la contrasena ni el host).
+        """
+        try:
+            with connect() as conn:
+                version = conn.execute("SHOW server_version").fetchone()["server_version"]
+                tablas = conn.execute(
+                    "SELECT count(*) AS n FROM information_schema.tables "
+                    "WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
+                ).fetchone()["n"]
+        except ConfigError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except psycopg.Error as exc:
+            logging.getLogger("anki.service").warning("db/health: %s", type(exc).__name__)
+            raise HTTPException(status_code=503, detail="La base de datos no responde.") from exc
+        return {"status": "ok", "postgres": version, "tablas": tablas}
 
     @app.post("/jobs/armar", status_code=202, response_model=JobAccepted, dependencies=[Depends(require_api_key)])
     def submit_armar(body: ArmarRequest, request: Request, response: Response) -> dict:
