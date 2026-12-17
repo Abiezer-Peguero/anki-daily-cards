@@ -4,6 +4,9 @@
                                    enviar) y se asegura de que su .apkg tenga un trabajo `armar` (DF3-36): lo
                                    encola si el lote es nuevo o si el trabajo anterior fallo o se perdio. La
                                    respuesta trae `lote.job_id`; el avance se consulta en GET /jobs/{job_id}.
+    POST /lotes/hoy                el reparto diario (DF3-37): para cada cliente activo genera el lote del dia (o
+                                   devuelve el que sigue sin enviar) con su .apkg en la cola. De lunes a sabado; el
+                                   domingo no genera nada. A quien ya tiene el lote de hoy no le genera otro.
     POST /clientes/{codigo}/lotes/{numero_lote}/enviado
                                    marca ese lote como enviado (lo que hace `enviar <codigo> <lote>` al terminar).
                                    404 si no existe el cliente o el lote; 409 si ya se envio o si el periodo de
@@ -15,6 +18,7 @@ import dataclasses
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
+from datetime import date
 from typing import Annotated, Any
 
 import psycopg
@@ -83,6 +87,38 @@ def _asegurar_apkg(conn: psycopg.Connection, store: JobStore, lote: repo.Lote, c
     return dataclasses.replace(lote, job_id=job.job_id)
 
 
+DOMINGO = 6  # date.weekday(): el plan es de lunes a sabado (DF3-37)
+
+
+def _pedir_lote(
+    connect: Callable[[], AbstractContextManager[psycopg.Connection]], store: JobStore, worker: Any, *,
+    cliente_id: int | None = None, codigo: str | None = None, hoy: date | None = None, un_lote_por_dia: bool = False,
+) -> tuple[repo.Lote | None, str | None, date | None]:
+    """El lote del cliente, con su trabajo `armar` asegurado, en UNA transaccion. Devuelve (lote, motivo, vence_el).
+
+    El trabajo se encola solo despues de confirmar la base; si algo falla se descartan los trabajos creados y no
+    queda nada reservado. Lanza ClienteNoExiste o LoteNoArmable (y los errores de la base, que traduce quien llama).
+    """
+    creados: list[str] = []
+    try:
+        with connect() as conn:
+            if cliente_id is None:
+                cliente_id = repo.id_por_codigo(conn, codigo or "")
+            lote = repo.siguiente_lote(conn, cliente_id, hoy=hoy, un_lote_por_dia=un_lote_por_dia)
+            if lote is not None:
+                lote = _asegurar_apkg(conn, store, lote, creados)
+            motivo = None if lote is not None else repo.motivo_sin_lote(
+                conn, cliente_id, hoy=hoy, un_lote_por_dia=un_lote_por_dia)
+            vence = repo.vence_el(conn, cliente_id)
+    except BaseException:  # la transaccion se deshizo: los trabajos creados no deben quedar sueltos
+        for job_id in creados:
+            store.discard(job_id)
+        raise
+    for job_id in creados:  # ya esta confirmado en la base: ahora si entra a la cola de la GPU
+        worker.submit(job_id)
+    return lote, motivo, vence
+
+
 def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection]]) -> APIRouter:
     router = APIRouter(dependencies=[Depends(require_api_key)])
 
@@ -93,32 +129,50 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
         devuelve ese mismo (`ya_generado: true`). `vence_el` es el primer dia sin cobertura de pago.
         El lote trae `job_id`, el trabajo que arma su .apkg (DF3-36): si no tenia uno vigente se crea y se encola
         aqui. 409 `lote_no_armable` si sus oraciones o su mazo no sirven para armar el .apkg (no queda reservado nada)."""
-        store: JobStore = request.app.state.store
-        creados: list[str] = []
         try:
-            try:
-                with _base_o_503(), connect() as conn:
-                    cliente_id = repo.id_por_codigo(conn, codigo)
-                    lote = repo.siguiente_lote(conn, cliente_id)
-                    if lote is not None:
-                        lote = _asegurar_apkg(conn, store, lote, creados)
-                    motivo = None if lote is not None else repo.motivo_sin_lote(conn, cliente_id)
-                    vence = repo.vence_el(conn, cliente_id)
-            except BaseException:  # la transaccion se deshizo: los trabajos creados no deben quedar sueltos
-                for job_id in creados:
-                    store.discard(job_id)
-                raise
+            with _base_o_503():
+                lote, motivo, vence = _pedir_lote(
+                    connect, request.app.state.store, request.app.state.worker, codigo=codigo)
         except repo.ClienteNoExiste as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except LoteNoArmable as exc:
             raise HTTPException(status_code=409, detail={"motivo": "lote_no_armable", "mensaje": str(exc)}) from exc
-        for job_id in creados:  # ya esta confirmado en la base: ahora si entra a la cola de la GPU
-            request.app.state.worker.submit(job_id)
         return {
             "lote": _lote_a_json(lote) if lote is not None else None,
             "motivo": motivo,
             "vence_el": vence.isoformat() if vence is not None else None,
         }
+
+    @router.post("/lotes/hoy")
+    def lotes_de_hoy(request: Request) -> dict[str, Any]:
+        """El reparto del dia (DF3-37): recorre los clientes activos y, para cada uno, genera su lote (o devuelve el
+        que sigue sin enviar, con `ya_generado: true`) y encola su .apkg. A quien ya tiene el lote de hoy no le genera
+        otro. Cada cliente va en su propia transaccion: si el lote de uno no se puede armar, los demas siguen.
+        Domingo (hora del negocio): `dia_habil: false` y nada generado. Llamarlo varias veces el mismo dia es seguro.
+        `lotes`: cada lote con su `vence_el`. `sin_lote`: `codigo`, `motivo` (`periodo_vencido`, `sin_contenido`,
+        `ya_tiene_el_de_hoy`, `lote_no_armable` con su `mensaje`) y `vence_el`."""
+        lotes: list[dict[str, Any]] = []
+        sin_lote: list[dict[str, Any]] = []
+        with _base_o_503():
+            with connect() as conn:
+                dia = repo.hoy(conn)
+                activos = repo.activos_con_codigo(conn)
+            if dia.weekday() == DOMINGO:
+                return {"fecha": dia.isoformat(), "dia_habil": False, "lotes": [], "sin_lote": []}
+            for cliente_id, codigo in activos:
+                try:
+                    lote, motivo, vence = _pedir_lote(
+                        connect, request.app.state.store, request.app.state.worker,
+                        cliente_id=cliente_id, hoy=dia, un_lote_por_dia=True)
+                except LoteNoArmable as exc:
+                    sin_lote.append({"codigo": codigo, "motivo": "lote_no_armable", "mensaje": str(exc), "vence_el": None})
+                    continue
+                vence_el = vence.isoformat() if vence is not None else None
+                if lote is None:
+                    sin_lote.append({"codigo": codigo, "motivo": motivo, "vence_el": vence_el})
+                else:
+                    lotes.append({**_lote_a_json(lote), "vence_el": vence_el})
+        return {"fecha": dia.isoformat(), "dia_habil": True, "lotes": lotes, "sin_lote": sin_lote}
 
     @router.post("/clientes/{codigo}/lotes/{numero_lote}/enviado")
     def lote_enviado(codigo: CodigoCliente, numero_lote: NumeroLote) -> dict[str, Any]:

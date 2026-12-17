@@ -653,3 +653,101 @@ def test_la_base_rechaza_un_job_id_mal_formado(conn, malo):
     lote = repo.siguiente_lote(conn, cid)
     with pytest.raises(psycopg.errors.CheckViolation):
         repo.guardar_job(conn, lote.entrega_id, malo)
+
+
+# ------------------------------------------------------------------ un lote por dia (DF3-37)
+def generado_el(conn, entrega_id, dia):
+    """Pone la fecha de generacion del lote al mediodia de `dia` en la hora del negocio (para no depender del reloj)."""
+    conn.execute(
+        "UPDATE entregas SET generado_en = (%s::date + time '12:00') AT TIME ZONE 'America/Santo_Domingo' WHERE id = %s",
+        (dia, entrega_id),
+    )
+
+
+def test_con_un_lote_por_dia_el_que_ya_recibio_el_de_hoy_no_recibe_otro(conn):
+    cid = cliente(conn, n=10)
+    contenido(conn, cid, 25)
+    lote = repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True)
+    assert (lote.numero_lote, lote.ya_generado) == (1, False)
+    generado_el(conn, lote.entrega_id, DIA)
+    repo.marcar_enviado(conn, "cristofer", 1, hoy=DIA)
+    assert repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True) is None
+    assert repo.motivo_sin_lote(conn, cid, hoy=DIA, un_lote_por_dia=True) == repo.MOTIVO_YA_TIENE_HOY
+    assert repo.motivo_sin_lote(conn, cid, hoy=DIA) == repo.MOTIVO_SIN_CONTENIDO  # sin la regla, es otro cuento
+    siguiente_dia = repo.siguiente_lote(conn, cid, hoy=DIA + timedelta(days=1), un_lote_por_dia=True)
+    assert (siguiente_dia.numero_lote, siguiente_dia.desde_pos, siguiente_dia.hasta_pos) == (2, 11, 25)
+
+
+def test_sin_la_regla_del_dia_se_puede_pedir_otro_lote_el_mismo_dia(conn):
+    cid = cliente(conn, n=10)
+    contenido(conn, cid, 25)
+    lote = repo.siguiente_lote(conn, cid, hoy=DIA)
+    generado_el(conn, lote.entrega_id, DIA)
+    repo.marcar_enviado(conn, "cristofer", 1, hoy=DIA)
+    assert repo.siguiente_lote(conn, cid, hoy=DIA).numero_lote == 2
+
+
+def test_el_lote_sin_enviar_de_un_dia_anterior_se_devuelve_aunque_haya_regla_del_dia(conn):
+    cid = cliente(conn, n=10)
+    contenido(conn, cid, 25)
+    lote = repo.siguiente_lote(conn, cid, hoy=DIA)
+    generado_el(conn, lote.entrega_id, DIA - timedelta(days=1))
+    otra = repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True)
+    assert (otra.numero_lote, otra.ya_generado) == (1, True)
+
+
+def test_un_lote_enviado_otro_dia_no_impide_el_de_hoy(conn):
+    cid = cliente(conn, n=10)
+    contenido(conn, cid, 25)
+    lote = repo.siguiente_lote(conn, cid, hoy=DIA)
+    generado_el(conn, lote.entrega_id, DIA - timedelta(days=1))
+    repo.marcar_enviado(conn, "cristofer", 1, hoy=DIA)
+    assert repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True).numero_lote == 2
+
+
+def test_un_lote_descartado_hoy_no_cuenta_como_el_de_hoy(conn):
+    cid = cliente(conn, n=10)
+    contenido(conn, cid, 25)
+    lote = repo.siguiente_lote(conn, cid, hoy=DIA)
+    generado_el(conn, lote.entrega_id, DIA)
+    conn.execute("UPDATE entregas SET estado = 'descartado' WHERE id = %s", (lote.entrega_id,))
+    nuevo = repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True)
+    assert (nuevo.numero_lote, nuevo.desde_pos, nuevo.hasta_pos) == (1, 1, 10)
+
+
+def test_el_dia_se_cuenta_en_la_hora_del_negocio_no_en_utc(conn):
+    cid = cliente(conn, n=10)
+    contenido(conn, cid, 25)
+    lote = repo.siguiente_lote(conn, cid, hoy=DIA)
+    # 22:30 del 1 dic en Santo Domingo (UTC-4) ya es el 2 dic en UTC: para el negocio sigue siendo el 1
+    conn.execute(
+        "UPDATE entregas SET generado_en = (%s::timestamp) AT TIME ZONE 'America/Santo_Domingo' WHERE id = %s",
+        ("2026-12-01 22:30", lote.entrega_id),
+    )
+    repo.marcar_enviado(conn, "cristofer", 1, hoy=DIA)
+    assert repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True) is None
+    assert repo.siguiente_lote(conn, cid, hoy=DIA + timedelta(days=1), un_lote_por_dia=True).numero_lote == 2
+
+
+def test_el_motivo_ya_tiene_el_de_hoy_va_despues_de_inactivo_y_vencido(conn):
+    cid = cliente_con_prueba_hasta(conn, DIA)
+    contenido(conn, cid, 25)
+    lote = repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True)
+    manana = DIA + timedelta(days=1)
+    generado_el(conn, lote.entrega_id, manana)
+    repo.marcar_enviado(conn, "cristofer", 1, hoy=DIA)
+    assert repo.motivo_sin_lote(conn, cid, hoy=manana, un_lote_por_dia=True) == repo.MOTIVO_VENCIDO
+    conn.execute("UPDATE clientes SET estado = 'inactivo' WHERE id = %s", (cid,))
+    assert repo.motivo_sin_lote(conn, cid, hoy=manana, un_lote_por_dia=True) == repo.MOTIVO_INACTIVO
+
+
+def test_activos_con_codigo_lista_id_y_codigo_de_los_activos_en_orden(conn):
+    a = cliente(conn, "ana", cedula="001-1234567-8")
+    cliente(conn, "bruno", cedula="002-1234567-9", estado="inactivo")
+    c = cliente(conn, "carla", cedula="003-1234567-0")
+    assert repo.activos_con_codigo(conn) == [(a, "ana"), (c, "carla")]
+
+
+def test_hoy_es_el_dia_de_la_hora_del_negocio(conn):
+    esperado = conn.execute("SELECT (now() AT TIME ZONE 'America/Santo_Domingo')::date AS d").fetchone()["d"]
+    assert repo.hoy(conn) == esperado

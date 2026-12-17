@@ -144,21 +144,39 @@ def vence_el(conn: psycopg.Connection[Any], cliente_id: int) -> date | None:
 MOTIVO_INACTIVO = "cliente_inactivo"
 MOTIVO_VENCIDO = "periodo_vencido"
 MOTIVO_SIN_CONTENIDO = "sin_contenido"
+MOTIVO_YA_TIENE_HOY = "ya_tiene_el_de_hoy"  # solo con `un_lote_por_dia` (DF3-37)
 
 
-def motivo_sin_lote(conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None) -> str:
-    """Por que `siguiente_lote` no dio nada (DF3-35): cliente_inactivo, periodo_vencido o sin_contenido.
+def motivo_sin_lote(
+    conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None, un_lote_por_dia: bool = False
+) -> str:
+    """Por que `siguiente_lote` no dio nada (DF3-35): cliente_inactivo, periodo_vencido, ya_tiene_el_de_hoy o
+    sin_contenido, en ese orden. `ya_tiene_el_de_hoy` solo sale con `un_lote_por_dia` (DF3-37).
 
-    Se llama justo despues de `siguiente_lote` devolver None, con la misma conexion.
+    Se llama justo despues de `siguiente_lote` devolver None, con la misma conexion y los mismos argumentos.
     """
     cli = conn.execute("SELECT estado FROM clientes WHERE id = %s", (cliente_id,)).fetchone()
     if cli is None:
         raise ClienteNoExiste("No existe ese cliente.")
     if cli["estado"] != "activo":
         return MOTIVO_INACTIVO
-    if not esta_cubierto(_vence_el(conn, cliente_id), hoy or _hoy(conn)):
+    dia = hoy or _hoy(conn)
+    if not esta_cubierto(_vence_el(conn, cliente_id), dia):
         return MOTIVO_VENCIDO
+    if un_lote_por_dia and _tiene_lote_de_hoy(conn, cliente_id, dia):
+        return MOTIVO_YA_TIENE_HOY
     return MOTIVO_SIN_CONTENIDO
+
+
+def hoy(conn: psycopg.Connection[Any]) -> date:
+    """El dia de hoy en la hora del negocio (America/Santo_Domingo), tomado de la base (DF3-37)."""
+    return _hoy(conn)
+
+
+def activos_con_codigo(conn: psycopg.Connection[Any]) -> list[tuple[int, str]]:
+    """(id, codigo) de los clientes 'activos', por orden de registro: para informar el reparto diario (DF3-37)."""
+    filas = conn.execute("SELECT id, codigo FROM clientes WHERE estado = 'activo' ORDER BY id").fetchall()
+    return [(f["id"], f["codigo"]) for f in filas]
 
 
 # ------------------------------------------------------------------ contenidos y oraciones
@@ -213,13 +231,17 @@ def cargar_oraciones(conn: psycopg.Connection[Any], contenido_id: int, pares: Se
 
 
 # ------------------------------------------------------------------ lotes
-def siguiente_lote(conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None) -> Lote | None:
+def siguiente_lote(
+    conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None, un_lote_por_dia: bool = False
+) -> Lote | None:
     """Genera el siguiente lote del cliente (estado 'generado') o devuelve None si no toca ninguno.
 
     - Cliente que no esta 'activo': None (DF3-28).
     - Periodo de pago vencido (o sin cobertura): None, tambien si ya tenia un lote generado sin enviar (DF3-34).
       `hoy` es el dia con que se compara (por defecto, el de hoy en la hora del negocio); la cola se conserva y sigue al pagar.
     - Si ya tiene un lote generado y sin enviar, devuelve ese mismo, no uno nuevo (DF3-27).
+    - `un_lote_por_dia` (DF3-37, el reparto diario): si el cliente ya tuvo un lote generado hoy (en la hora del
+      negocio) y ese lote ya se envio, no genera otro: None. Sin ese argumento no hay limite diario.
     - Contenido activo (DF3-31): el primero, por orden de llegada, que aun tiene oraciones sin entregar; vale su
       contenido propio 'listo' y el contenido de clase 'listo' recibido desde que el cliente se registro (DF3-20).
     """
@@ -228,7 +250,8 @@ def siguiente_lote(conn: psycopg.Connection[Any], cliente_id: int, hoy: date | N
     ).fetchone()
     if cli is None:
         raise ClienteNoExiste("No existe ese cliente.")
-    if cli["estado"] != "activo" or not esta_cubierto(_vence_el(conn, cliente_id), hoy or _hoy(conn)):
+    dia = hoy or _hoy(conn)
+    if cli["estado"] != "activo" or not esta_cubierto(_vence_el(conn, cliente_id), dia):
         return None
     pendiente = conn.execute(
         "SELECT id FROM entregas WHERE cliente_id = %s AND estado = 'generado' ORDER BY numero_lote LIMIT 1",
@@ -236,6 +259,8 @@ def siguiente_lote(conn: psycopg.Connection[Any], cliente_id: int, hoy: date | N
     ).fetchone()
     if pendiente is not None:
         return _cargar_lote(conn, pendiente["id"], ya_generado=True)
+    if un_lote_por_dia and _tiene_lote_de_hoy(conn, cliente_id, dia):
+        return None
 
     candidatos = conn.execute(
         """
@@ -339,6 +364,15 @@ def _bloquear_cliente(conn: psycopg.Connection[Any], cliente_id: int) -> None:
     """Bloquea la fila del cliente hasta el final de la transaccion: dos peticiones del mismo cliente no se cruzan."""
     if conn.execute("SELECT 1 FROM clientes WHERE id = %s FOR UPDATE", (cliente_id,)).fetchone() is None:
         raise ClienteNoExiste("No existe ese cliente.")
+
+
+def _tiene_lote_de_hoy(conn: psycopg.Connection[Any], cliente_id: int, dia: date) -> bool:
+    """True si el cliente tiene un lote (no descartado) generado en ese dia, en la hora del negocio."""
+    return conn.execute(
+        "SELECT 1 FROM entregas WHERE cliente_id = %s AND estado <> 'descartado' "
+        "AND (generado_en AT TIME ZONE %s)::date = %s LIMIT 1",
+        (cliente_id, ZONA_NEGOCIO, dia),
+    ).fetchone() is not None
 
 
 def _hoy(conn: psycopg.Connection[Any]) -> date:

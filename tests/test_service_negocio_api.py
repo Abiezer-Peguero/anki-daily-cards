@@ -425,3 +425,126 @@ def test_el_trabajo_solo_entra_a_la_cola_despues_de_confirmar_la_base(make_clien
     cliente_con_lote_sin_job(conn)
     assert pedir_lote(cliente_http["c"]).status_code == 200
     assert visto == [0] and cliente_http["c"].app.state.worker._queue.qsize() == 1
+
+
+# ------------------------------------------------------------------ POST /lotes/hoy (DF3-37)
+MIERCOLES = date(2026, 12, 16)
+DOMINGO = date(2026, 12, 20)
+LEJOS = date(2099, 12, 31)  # prueba_hasta lejana: que ni el reloj ni el paso del tiempo cambien estas pruebas
+
+
+@pytest.fixture
+def es_miercoles(monkeypatch):
+    dia = {"hoy": MIERCOLES}
+    monkeypatch.setattr(repo, "hoy", lambda conn: dia["hoy"])  # noqa: F811
+    return dia
+
+
+def reparto(api, headers=HEADERS):
+    return api.post("/lotes/hoy", headers=headers)
+
+
+def generado_el(conn, dia):  # noqa: F811
+    conn.execute("UPDATE entregas SET generado_en = (%s::date + time '12:00') AT TIME ZONE 'America/Santo_Domingo'", (dia,))
+
+
+def cliente_n(conn, i, total=25, estado=None, prueba=LEJOS, alias="aula"):  # noqa: F811
+    """Cliente de prueba numero i (codigo `cli<i>`) con un contenido de `total` oraciones (0 = sin contenido)."""
+    cid = cliente(conn, f"cli{i}", cedula=f"00{i}-1234567-{i}", estado=estado, prueba=prueba)
+    if total:
+        repo.cargar_oraciones(
+            conn,
+            repo.crear_contenido(conn, cliente_id=cid, titulo="t", origen="texto", deck_alias=alias),
+            [(f"Sentence {k}.", f"Oracion {k}.") for k in range(1, total + 1)],
+        )
+    return cid
+
+
+def test_el_reparto_pide_la_api_key(api, es_miercoles):
+    assert reparto(api, headers={}).status_code == 401
+    assert reparto(api, headers={"X-API-Key": "otra"}).status_code == 401
+
+
+def test_el_domingo_no_se_genera_nada(api, conn, es_miercoles):  # noqa: F811
+    cliente_n(conn, 1)
+    es_miercoles["hoy"] = DOMINGO
+    r = reparto(api)
+    assert r.status_code == 200
+    assert r.json() == {"fecha": "2026-12-20", "dia_habil": False, "lotes": [], "sin_lote": []}
+    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 0
+    assert trabajos(api) == [] and cola(api) == []
+
+
+def test_de_lunes_a_sabado_genera_el_lote_de_cada_cliente_con_su_apkg_y_dice_por_que_a_los_demas(api, conn, es_miercoles):  # noqa: F811
+    cliente_n(conn, 1, total=25)                                  # lote 1 de 10
+    cliente_n(conn, 2, total=12)                                  # 12 < 2 x 10: se lleva todo
+    cliente_n(conn, 3, estado="inactivo")                         # no sale en ningun lado
+    cliente_n(conn, 4, total=0)                                   # sin contenido
+    cliente_n(conn, 5, prueba=date(2026, 12, 10))                 # periodo vencido
+    cuerpo = reparto(api).json()
+    assert (cuerpo["fecha"], cuerpo["dia_habil"]) == ("2026-12-16", True)
+    assert [(x["codigo"], x["numero_lote"], x["desde_pos"], x["hasta_pos"], x["ya_generado"]) for x in cuerpo["lotes"]] == [
+        ("cli1", 1, 1, 10, False), ("cli2", 1, 1, 12, False)]
+    assert all(x["vence_el"] == "2100-01-01" and "cliente_id" not in x for x in cuerpo["lotes"])
+    assert cuerpo["sin_lote"] == [
+        {"codigo": "cli4", "motivo": "sin_contenido", "vence_el": "2100-01-01"},
+        {"codigo": "cli5", "motivo": "periodo_vencido", "vence_el": "2026-12-11"},
+    ]
+    ids = [x["job_id"] for x in cuerpo["lotes"]]
+    assert all(ids) and len(set(ids)) == 2
+    assert sorted(j.job_id for j in trabajos(api)) == sorted(ids) and cola(api) == ids
+    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 2
+
+
+def test_llamarlo_dos_veces_el_mismo_dia_devuelve_los_mismos_lotes_sin_crear_nada(api, conn, es_miercoles):  # noqa: F811
+    cliente_n(conn, 1)
+    cliente_n(conn, 2)
+    primero = reparto(api).json()["lotes"]
+    cola(api)
+    segundo = reparto(api).json()["lotes"]
+    assert [x["ya_generado"] for x in segundo] == [True, True]
+    assert [x["job_id"] for x in segundo] == [x["job_id"] for x in primero]
+    assert len(trabajos(api)) == 2 and cola(api) == []
+    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 2
+
+
+def test_quien_ya_recibio_el_de_hoy_no_recibe_otro_pero_si_manana(api, conn, es_miercoles):  # noqa: F811
+    cliente_n(conn, 1)
+    reparto(api)
+    generado_el(conn, MIERCOLES)
+    assert marcar(api, "cli1", 1).status_code == 200
+    cuerpo = reparto(api).json()
+    assert cuerpo["lotes"] == [] and cuerpo["sin_lote"] == [
+        {"codigo": "cli1", "motivo": "ya_tiene_el_de_hoy", "vence_el": "2100-01-01"}]
+    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 1
+    es_miercoles["hoy"] = date(2026, 12, 17)
+    jueves = reparto(api).json()["lotes"]
+    assert [(x["codigo"], x["numero_lote"], x["desde_pos"], x["hasta_pos"]) for x in jueves] == [("cli1", 2, 11, 25)]
+
+
+def test_el_endpoint_por_cliente_no_tiene_limite_diario(api, conn, es_miercoles):  # noqa: F811
+    cliente_n(conn, 1)
+    reparto(api)
+    generado_el(conn, MIERCOLES)
+    assert marcar(api, "cli1", 1).status_code == 200
+    extra = pedir_lote(api, "cli1").json()["lote"]  # el operador pide un lote extra a mano
+    assert extra["numero_lote"] == 2 and extra["job_id"]
+
+
+def test_un_cliente_cuyo_lote_no_se_puede_armar_no_frena_a_los_demas(api, conn, es_miercoles):  # noqa: F811
+    cliente_n(conn, 1, alias="mazo_que_no_existe")
+    cliente_n(conn, 2)
+    cuerpo = reparto(api).json()
+    assert [x["codigo"] for x in cuerpo["lotes"]] == ["cli2"]
+    [malo] = cuerpo["sin_lote"]
+    assert (malo["codigo"], malo["motivo"], malo["vence_el"]) == ("cli1", "lote_no_armable", None)
+    assert "mazo_que_no_existe" in malo["mensaje"]
+    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 1  # nada reservado para el que fallo
+    assert [j.client_ref for j in trabajos(api)] == ["cli2"]
+
+
+def test_el_reparto_con_la_base_caida_es_503(make_client, es_miercoles):
+    cliente_http = make_client(conexion_que_falla(psycopg.OperationalError("clave-secreta 127.0.0.1")))
+    r = reparto(cliente_http)
+    assert r.status_code == 503 and r.json()["detail"] == "La base de datos no responde."
+    assert "clave-secreta" not in r.text

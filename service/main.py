@@ -8,6 +8,7 @@ Endpoints:
     GET  /health                 abierto, no toca la GPU
     GET  /db/health              (X-API-Key) comprueba que el servicio llega a Postgres: version y numero de tablas
     POST /clientes/{codigo}/lote (X-API-Key) genera el siguiente lote del cliente (ver service/negocio.py)
+    POST /lotes/hoy              (X-API-Key) reparto diario: el lote del dia de cada cliente activo (ver service/negocio.py)
     POST /clientes/{codigo}/lotes/{numero_lote}/enviado (X-API-Key) marca el lote como enviado (ver service/negocio.py)
     POST /jobs/armar             (X-API-Key) oraciones -> audios -> mazo .apkg. Responde 202 + job_id
     POST /jobs/transcribir       (X-API-Key) sube un audio/video (multipart, campo 'file') -> transcripcion .txt
