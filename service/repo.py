@@ -78,6 +78,7 @@ class Lote:
     total_lotes_contenido: int  # el 'k' de 'lote i de k'
     faltan_despues: int  # oraciones de ese contenido que quedan por entregar despues de este lote
     ya_generado: bool = False  # True si ya existia sin enviar y se devuelve el mismo (DF3-27)
+    job_id: str | None = None  # trabajo `armar` del .apkg de este lote (DF3-36); None si aun no se encolo
 
 
 # ------------------------------------------------------------------ clientes
@@ -318,6 +319,13 @@ def armar_txt(conn: psycopg.Connection[Any], entrega_id: int) -> str:
     return f"@deck: {e['deck_alias']}\n" + "".join(f"{f['ingles']} | {f['espanol']}\n" for f in filas)
 
 
+def guardar_job(conn: psycopg.Connection[Any], entrega_id: int, job_id: str) -> None:
+    """Deja anotado que el .apkg de ese lote lo hace el trabajo `job_id` (DF3-36). Reemplaza al anterior, si habia."""
+    cambiadas = conn.execute("UPDATE entregas SET job_id = %s WHERE id = %s", (job_id, entrega_id)).rowcount
+    if cambiadas != 1:
+        raise LoteNoExiste("No existe esa entrega.")
+
+
 def mensaje(conn: psycopg.Connection[Any], clave: str, nombre: str) -> str:
     """Un texto fijo de la tabla `mensajes` (ultimo_lote, contenido_en_cola) con {nombre} reemplazado."""
     row = conn.execute("SELECT texto FROM mensajes WHERE clave = %s", (clave,)).fetchone()
@@ -358,6 +366,7 @@ def _cargar_lote(conn: psycopg.Connection[Any], entrega_id: int, *, ya_generado:
         """
         SELECT e.id, e.cliente_id, cl.codigo, cl.nombre, cl.oraciones_por_lote AS por_lote, e.numero_lote,
                e.contenido_id, c.deck_alias, e.desde_pos, e.hasta_pos, e.n_oraciones, e.cierra_contenido, e.estado,
+               e.job_id,
                (SELECT max(o.posicion) FROM oraciones o WHERE o.contenido_id = e.contenido_id) AS total
           FROM entregas e
           JOIN clientes cl ON cl.id = e.cliente_id
@@ -378,5 +387,5 @@ def _cargar_lote(conn: psycopg.Connection[Any], entrega_id: int, *, ya_generado:
         desde_pos=e["desde_pos"], hasta_pos=e["hasta_pos"], n_oraciones=e["n_oraciones"],
         cierra_contenido=e["cierra_contenido"], estado=e["estado"], indice_en_contenido=p["indice"],
         total_lotes_contenido=p["cuantos"] + faltan, faltan_despues=e["total"] - e["hasta_pos"],
-        ya_generado=ya_generado,
+        ya_generado=ya_generado, job_id=e["job_id"],
     )

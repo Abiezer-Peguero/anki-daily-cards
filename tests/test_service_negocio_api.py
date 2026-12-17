@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from service import repo
-from service.jobs import JobStore
+from service.jobs import FAILED, QUEUED, RUNNING, SUCCEEDED, JobStore
 from service.main import create_app
 from service.settings import ConfigError
 from tests.test_service_repo import (  # noqa: F401  (fixtures y ayudas con Postgres)
@@ -120,7 +120,9 @@ def api(make_client, conn):  # noqa: F811
 
     @contextmanager
     def misma_conexion():
-        yield conn
+        conn.execute("SELECT 1")  # asegura una transaccion abierta: lo que sigue es un punto de guardado
+        with conn.transaction():  # si el endpoint falla se deshace, como hace service.db.connect con su rollback
+            yield conn
 
     return make_client(misma_conexion)
 
@@ -288,3 +290,138 @@ def test_marcar_enviado_con_la_base_caida_es_503(make_client):
     r = marcar(cliente_http)
     assert r.status_code == 503 and r.json()["detail"] == "La base de datos no responde."
     assert "clave-secreta" not in r.text
+
+
+# ------------------------------------------------------------------ el .apkg de cada lote (DF3-36, etapa 4)
+def trabajos(api):
+    return api.app.state.store.all_jobs()
+
+
+def cola(api):
+    """Los job_id que `/lote` mando a la cola del worker (que en estas pruebas no esta corriendo)."""
+    pendientes = []
+    while not api.app.state.worker._queue.empty():
+        pendientes.append(api.app.state.worker._queue.get_nowait())
+    return pendientes
+
+
+def job_de_la_base(conn, numero=1):  # noqa: F811
+    return conn.execute("SELECT job_id FROM entregas WHERE numero_lote = %s", (numero,)).fetchone()["job_id"]
+
+
+def test_un_lote_nuevo_crea_su_trabajo_armar_con_sus_oraciones_y_lo_encola(api, conn):  # noqa: F811
+    cliente_con_lote_sin_job(conn)
+    lote = pedir_lote(api).json()["lote"]
+    job_id = lote["job_id"]
+    assert job_id and job_id == job_de_la_base(conn)
+    [job] = trabajos(api)
+    assert (job.job_id, job.kind, job.status, job.deck, job.n_sentences, job.client_ref) == (
+        job_id, "armar", QUEUED, "aula", 10, "cristofer")
+    texto = (api.app.state.store.job_dir(job_id) / "oraciones.txt").read_text(encoding="utf-8")
+    assert texto == "@deck: aula\n" + "".join(f"Sentence {i}. | Oracion {i}.\n" for i in range(1, 11))
+    assert cola(api) == [job_id]
+
+
+def cliente_con_lote_sin_job(conn, total=25, **kw):  # noqa: F811
+    """Un cliente con un contenido, listo para pedir su primer lote por la API."""
+    cid = cliente(conn, **kw)
+    contenido(conn, cid, total)
+    return cid
+
+
+def poner_estado(api, job_id, estado, con_archivo=True):
+    store = api.app.state.store
+    if estado == SUCCEEDED:
+        if con_archivo:
+            (store.job_dir(job_id) / "mazo.apkg").write_bytes(b"APKG-FALSO")
+        store.update(job_id, status=SUCCEEDED, result_file="mazo.apkg")
+    else:
+        store.update(job_id, status=estado)
+
+
+@pytest.mark.parametrize("estado", [QUEUED, RUNNING, SUCCEEDED])
+def test_pedir_el_lote_otra_vez_no_crea_otro_trabajo_si_el_primero_sigue_vigente(api, conn, estado):  # noqa: F811
+    cliente_con_lote_sin_job(conn)
+    primero = pedir_lote(api).json()["lote"]["job_id"]
+    cola(api)
+    poner_estado(api, primero, estado)
+    otra = pedir_lote(api).json()["lote"]
+    assert (otra["job_id"], otra["ya_generado"]) == (primero, True)
+    assert [j.job_id for j in trabajos(api)] == [primero] and cola(api) == []
+
+
+@pytest.mark.parametrize("caso", ["fallido", "sin_archivo", "perdido"])
+def test_si_el_trabajo_fallo_o_se_perdio_se_crea_otro_y_se_anota_en_la_base(api, conn, caso):  # noqa: F811
+    cliente_con_lote_sin_job(conn)
+    primero = pedir_lote(api).json()["lote"]["job_id"]
+    cola(api)
+    if caso == "fallido":
+        poner_estado(api, primero, FAILED)
+    elif caso == "sin_archivo":
+        poner_estado(api, primero, SUCCEEDED, con_archivo=False)
+    else:
+        api.app.state.store.discard(primero)  # como si la carpeta de trabajos se hubiera borrado
+    r = pedir_lote(api).json()["lote"]
+    assert r["ya_generado"] is True and r["job_id"] != primero
+    assert job_de_la_base(conn) == r["job_id"] and cola(api) == [r["job_id"]]
+    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 1  # el mismo lote, no uno nuevo
+
+
+def test_cada_lote_nuevo_tiene_su_propio_trabajo_y_el_enviado_conserva_el_suyo(api, conn):  # noqa: F811
+    cliente_con_lote_sin_job(conn)
+    uno = pedir_lote(api).json()["lote"]["job_id"]
+    assert marcar(api, numero=1).status_code == 200
+    dos = pedir_lote(api).json()["lote"]
+    assert dos["numero_lote"] == 2 and dos["job_id"] not in (None, uno)
+    assert (job_de_la_base(conn, 1), job_de_la_base(conn, 2)) == (uno, dos["job_id"])
+    assert cola(api) == [uno, dos["job_id"]]
+
+
+def test_sin_lote_no_se_crea_ningun_trabajo(api, conn):  # noqa: F811
+    cliente(conn, "luis", prueba=date.today() - timedelta(days=2))  # noqa: DTZ011
+    r = pedir_lote(api, "luis").json()
+    assert (r["lote"], r["motivo"]) == (None, "periodo_vencido")
+    assert trabajos(api) == [] and cola(api) == []
+
+
+def test_un_mazo_que_no_existe_es_409_y_no_deja_reservado_el_lote_ni_el_trabajo(api, conn):  # noqa: F811
+    cid = cliente(conn)
+    repo.cargar_oraciones(conn, repo.crear_contenido(conn, cliente_id=cid, titulo="x", origen="texto",
+                                                     deck_alias="mazo_que_no_existe"), [("Hello there.", "Hola.")] * 1)
+    r = pedir_lote(api)
+    assert r.status_code == 409
+    assert r.json()["detail"]["motivo"] == "lote_no_armable" and "mazo_que_no_existe" in r.json()["detail"]["mensaje"]
+    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 0
+    assert trabajos(api) == [] and cola(api) == []
+
+
+def test_si_falla_al_anotar_el_trabajo_no_queda_ni_lote_ni_trabajo_suelto(api, conn, monkeypatch):  # noqa: F811
+    cliente_con_lote_sin_job(conn)
+
+    def explota(*args, **kwargs):
+        raise RuntimeError("falla simulada")
+
+    monkeypatch.setattr(repo, "guardar_job", explota)
+    with pytest.raises(RuntimeError):
+        pedir_lote(api)
+    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 0
+    assert trabajos(api) == [] and cola(api) == []
+    assert list(api.app.state.store.root.iterdir()) == []  # tampoco queda su carpeta
+
+
+def test_el_trabajo_solo_entra_a_la_cola_despues_de_confirmar_la_base(make_client, conn):  # noqa: F811
+    visto = []
+    cliente_http = {}
+
+    @contextmanager
+    def connect():
+        conn.execute("SELECT 1")
+        with conn.transaction():
+            yield conn
+        # aqui se confirma la base: en este momento el trabajo todavia no debe estar en la cola
+        visto.append(cliente_http["c"].app.state.worker._queue.qsize())
+
+    cliente_http["c"] = make_client(connect)
+    cliente_con_lote_sin_job(conn)
+    assert pedir_lote(cliente_http["c"]).status_code == 200
+    assert visto == [0] and cliente_http["c"].app.state.worker._queue.qsize() == 1

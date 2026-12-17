@@ -83,6 +83,7 @@ CREATE TABLE entregas (
     estado            text    NOT NULL DEFAULT 'generado' CHECK (estado IN ('generado', 'enviado', 'descartado')),
     generado_en       timestamptz NOT NULL DEFAULT now(),
     enviado_en        timestamptz,
+    job_id            text CHECK (job_id ~ '^job_[0-9a-f]{12}$'),        -- DF3-36: el trabajo `armar` que hace el .apkg de este lote
     CHECK (hasta_pos >= desde_pos),
     CHECK ((estado = 'enviado') = (enviado_en IS NOT NULL)),
     FOREIGN KEY (contenido_id, desde_pos) REFERENCES oraciones (contenido_id, posicion),

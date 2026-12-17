@@ -627,3 +627,29 @@ def test_motivo_sin_lote_distingue_inactivo_vencido_y_sin_contenido(conn):
 def test_motivo_sin_lote_pone_inactivo_antes_que_vencido(conn):
     cid = cliente(conn, prueba=None, estado="bloqueado")
     assert repo.motivo_sin_lote(conn, cid) == repo.MOTIVO_INACTIVO
+
+
+# ------------------------------------------------------------------ job_id del .apkg (DF3-36)
+def test_guardar_job_queda_en_el_lote_y_se_puede_reemplazar(conn):
+    cid = cliente(conn)
+    contenido(conn, cid, 12)
+    lote = repo.siguiente_lote(conn, cid)
+    assert lote.job_id is None
+    repo.guardar_job(conn, lote.entrega_id, "job_0123456789ab")
+    assert repo.siguiente_lote(conn, cid).job_id == "job_0123456789ab"
+    repo.guardar_job(conn, lote.entrega_id, "job_ba9876543210")
+    assert repo.siguiente_lote(conn, cid).job_id == "job_ba9876543210"
+
+
+def test_guardar_job_de_una_entrega_que_no_existe_lanza_lote_no_existe(conn):
+    with pytest.raises(repo.LoteNoExiste):
+        repo.guardar_job(conn, 999, "job_0123456789ab")
+
+
+@pytest.mark.parametrize("malo", ["", "job_xyz", "JOB_0123456789AB", "job_0123456789abc", "../job_0123456789ab"])
+def test_la_base_rechaza_un_job_id_mal_formado(conn, malo):
+    cid = cliente(conn)
+    contenido(conn, cid, 12)
+    lote = repo.siguiente_lote(conn, cid)
+    with pytest.raises(psycopg.errors.CheckViolation):
+        repo.guardar_job(conn, lote.entrega_id, malo)
