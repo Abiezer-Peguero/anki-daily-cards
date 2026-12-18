@@ -1,6 +1,7 @@
 """Ayuda de desarrollo: crea y borra un cliente de PRUEBA en la base real. Solo datos inventados.
 
     uv run python -m scripts.db_prueba crear     # cliente `prueba_lote` con 25 oraciones y 7 dias de prueba
+    uv run python -m scripts.db_prueba crear tu@correo.com   # igual, pero con tu correo para recibir el envio de prueba
     uv run python -m scripts.db_prueba borrar    # borra ese cliente y todo lo suyo (nunca toca a otros clientes)
 
 La cedula y la clave del HMAC de aqui son inventadas: NO es la CEDULA_HMAC_KEY real (Fase 4).
@@ -20,14 +21,14 @@ CLAVE_DE_PRUEBA = b"clave-solo-de-prueba-0123456789-abc"
 N_ORACIONES = 25
 
 
-def crear() -> int:
+def crear(email: str = EMAIL) -> int:
     with db.connect() as conn:
         if conn.execute("SELECT 1 FROM clientes WHERE codigo = %s", (CODIGO,)).fetchone():
             print(f"Ya existe el cliente de prueba '{CODIGO}'. Corre primero: borrar")
             return 1
         hoy = conn.execute("SELECT (now() AT TIME ZONE %s)::date AS hoy", (ZONA_NEGOCIO,)).fetchone()["hoy"]
         cliente_id = repo.crear_cliente(
-            conn, codigo=CODIGO, nombre="Cliente de prueba", email=EMAIL, cedula=CEDULA, plan="unico",
+            conn, codigo=CODIGO, nombre="Cliente de prueba", email=email, cedula=CEDULA, plan="unico",
             clave_hmac=CLAVE_DE_PRUEBA, oraciones_por_lote=10, prueba_hasta=hoy + timedelta(days=7),
         )
         contenido_id = repo.crear_contenido(
@@ -58,11 +59,12 @@ def borrar() -> int:
 
 
 def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[1] not in ("crear", "borrar"):
-        print("Uso: uv run python -m scripts.db_prueba crear|borrar")
+    ok = (len(argv) == 2 and argv[1] in ("crear", "borrar")) or (len(argv) == 3 and argv[1] == "crear" and "@" in argv[2])
+    if not ok:
+        print("Uso: uv run python -m scripts.db_prueba crear [correo]|borrar")
         return 2
     settings.load_env()
-    return crear() if argv[1] == "crear" else borrar()
+    return crear(argv[2]) if len(argv) == 3 else (crear() if argv[1] == "crear" else borrar())
 
 
 if __name__ == "__main__":
