@@ -1,9 +1,9 @@
 {
-  "name": "Fase 2 - Bot: transcribe audios, arma mazos y envia lotes por correo (etapa 7)",
+  "name": "Fase 2 - Bot: transcribe audios, arma mazos, envia lotes por correo y reparte cada dia (etapa 7 y reparto)",
   "nodes": [
     {
       "parameters": {},
-      "id": "0a3f7ba3-5e75-45ea-b62c-b771f0a7fb5e",
+      "id": "f8219bb0-7ed5-420d-9a06-a685ef42bfb8",
       "name": "Iniciar prueba",
       "type": "n8n-nodes-base.manualTrigger",
       "typeVersion": 1,
@@ -23,12 +23,88 @@
           ]
         }
       },
-      "id": "0a87c1c0-27ff-400b-82b5-bc2162bd80bf",
+      "id": "af4b64da-d857-43e8-b904-44c6bb73bca8",
       "name": "Cada 10 s",
       "type": "n8n-nodes-base.scheduleTrigger",
       "typeVersion": 1.2,
       "position": [
         0,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 5
+            }
+          ]
+        }
+      },
+      "id": "3e90bc09-fbab-43e5-83e7-0e761183d486",
+      "name": "Cada 5 min",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "609a7baf-72eb-459a-897f-9cb675d8cde7",
+              "name": "chat_id",
+              "value": "REEMPLAZAR_CON_TU_CHAT_ID",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "210feda4-f6f6-4910-9524-a43199481075",
+      "name": "Chat del operador",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        120,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "33faa0f2-ab31-4b04-9d57-189650af3efc",
+              "leftValue": "={{ $('Cada 5 min').isExecuted }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "017845dc-ff0a-43a6-b439-853fcd43fef2",
+      "name": "¿Es el reparto?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        240,
         -200
       ]
     },
@@ -40,7 +116,7 @@
         "genericAuthType": "httpHeaderAuth",
         "options": {}
       },
-      "id": "dd1db1ef-712c-4500-9ffd-199972e2e5e0",
+      "id": "f160e84e-8339-4984-87a4-3ed15d1e755c",
       "name": "Leer mensaje del bot",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -64,7 +140,7 @@
           },
           "conditions": [
             {
-              "id": "a4a128db-76b7-4faf-b1b9-16bb017ad368",
+              "id": "3ee560d7-adfa-4065-b87f-57fbdeb8c5d8",
               "leftValue": "={{ Array.isArray($json.messages) && $json.messages.length > 0 }}",
               "operator": {
                 "type": "boolean",
@@ -77,7 +153,7 @@
         },
         "options": {}
       },
-      "id": "99afa93e-d779-478e-8c33-82fe1581be6c",
+      "id": "bfab3a83-ae10-4856-9baf-534c8d0bec43",
       "name": "¿Hay mensaje?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -97,7 +173,7 @@
           },
           "conditions": [
             {
-              "id": "28f3132f-897d-42cd-a7a8-fc3d44309583",
+              "id": "6e425b39-e13f-4c65-b5ee-20a4ff0cdb06",
               "leftValue": "={{ $json.messages[0].kind === 'document' }}",
               "operator": {
                 "type": "boolean",
@@ -110,7 +186,7 @@
         },
         "options": {}
       },
-      "id": "a81ea88c-6b1c-43d3-9018-7280f7b91a0c",
+      "id": "953c00fa-29d5-4029-839c-be2de316390e",
       "name": "¿Es documento?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -130,7 +206,7 @@
           },
           "conditions": [
             {
-              "id": "c028d83c-115a-4ea0-8317-b1e2f3eaadc9",
+              "id": "6fad310f-6960-442b-be46-d0247afad69c",
               "leftValue": "={{ $execution.mode === 'test' || new Date().getSeconds() < 10 }}",
               "operator": {
                 "type": "boolean",
@@ -143,7 +219,7 @@
         },
         "options": {}
       },
-      "id": "411fc0ac-5841-460f-8ca1-0fc1e18daf8a",
+      "id": "2a637db3-a2f1-4c0f-b1a1-c95a22a867f9",
       "name": "¿Avisar caída?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -157,13 +233,13 @@
         "assignments": {
           "assignments": [
             {
-              "id": "78b96d3d-71a2-41e8-a7ff-b5d0ac3e9749",
+              "id": "65b91737-28f1-425a-b5e4-c1fc85412eb2",
               "name": "chat_id",
-              "value": "REEMPLAZAR_CON_TU_CHAT_ID",
+              "value": "={{ $('Chat del operador').first().json.chat_id }}",
               "type": "string"
             },
             {
-              "id": "ea910915-7f08-4435-9521-3ecbd1bdb4dd",
+              "id": "68bbee04-a657-489c-a6ff-a5869ef8fdde",
               "name": "texto",
               "value": "={{ ('⚠️ No pude leer el bot en el servicio (¿está apagado o se cayó?). Levántalo en su terminal (uvicorn). Si había un pedido en curso, reenvíalo cuando vuelva. Mientras siga fallando te lo recuerdo cada minuto. Detalle: ' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -172,7 +248,7 @@
         },
         "options": {}
       },
-      "id": "eef4ac79-66b0-470c-b476-a34b3aeb47a0",
+      "id": "6ceef6a2-570e-47bf-b223-e4c1fd14ede1",
       "name": "Texto servicio caído",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -192,7 +268,7 @@
           "parse_mode": "HTML"
         }
       },
-      "id": "afecdd94-fcea-47ee-9f68-fa3cca050bce",
+      "id": "df653b73-d424-4b94-98d0-b513633220c7",
       "name": "Avisar servicio caído",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
@@ -203,7 +279,7 @@
     },
     {
       "parameters": {},
-      "id": "dfd64b55-a8aa-48b1-827c-d6e6b6db96bc",
+      "id": "8e152113-a1f9-4c11-bb25-3a4e380c86ff",
       "name": "Sin aviso",
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
@@ -223,7 +299,7 @@
           },
           "conditions": [
             {
-              "id": "e74a2143-bb70-49f9-8d2d-ece63a47e123",
+              "id": "b0968fa5-1b62-4588-900e-5517f3555903",
               "leftValue": "={{ $execution.mode === 'test' && !!$json.chat_id }}",
               "operator": {
                 "type": "boolean",
@@ -236,7 +312,7 @@
         },
         "options": {}
       },
-      "id": "aa7ffbe4-d434-4fc4-b1c9-d132e3b33246",
+      "id": "87beaa4d-5681-403a-9815-02f2bdd169a7",
       "name": "¿Ejecución manual?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -247,7 +323,7 @@
     },
     {
       "parameters": {},
-      "id": "41f382c5-faff-45b2-950a-1b9611976c07",
+      "id": "a1f84c9c-4e5c-4040-ba74-caefa5a2e051",
       "name": "Sin mensajes",
       "type": "n8n-nodes-base.noOp",
       "typeVersion": 1,
@@ -261,7 +337,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "1873e0bc-3248-4d84-ac7c-43a757fcf542",
+              "id": "9267e902-05ab-408e-9247-b65cfa0d12ea",
               "name": "texto",
               "value": "No hay peticiones pendientes. Envíame el nombre de un audio (por ejemplo prueba01__bank-loan.mp3, o con mazo y cantidad: prueba01__bank-loan.mp3 podcast 8), un enlace https con cliente, mazo y cantidad (https://youtu.be/XXXX a014 podcast 8) o el .txt de oraciones como archivo, y vuelve a ejecutar el flujo.",
               "type": "string"
@@ -270,7 +346,7 @@
         },
         "options": {}
       },
-      "id": "4f5af432-3e48-4862-a2a5-2f0a537d009c",
+      "id": "a27892dc-e874-4539-8ee3-9b0d8d4c04c3",
       "name": "Texto sin peticiones",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -284,7 +360,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "1648b394-be73-4568-97fc-e9c869f79fb7",
+              "id": "92f1c23b-6aad-49c7-a169-ea2116650069",
               "name": "partes",
               "value": "={{ $json.messages[0].text.trim().split(/\\s+/) }}",
               "type": "array"
@@ -293,7 +369,7 @@
         },
         "options": {}
       },
-      "id": "43874290-721a-4157-a1d3-0a2cf3a6aac7",
+      "id": "8ff06949-fb38-46e5-a7a3-a2002bd4dd45",
       "name": "Partes del mensaje",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -307,55 +383,55 @@
         "assignments": {
           "assignments": [
             {
-              "id": "f7d0d93c-aff0-488f-81c6-3c190c6edc31",
+              "id": "1bd35dbf-1307-4d71-a68d-a1488656616c",
               "name": "file_name",
               "value": "={{ $json.partes[0] }}",
               "type": "string"
             },
             {
-              "id": "a9a595ce-cd50-447d-b61b-b10ba59a1ddd",
+              "id": "9ebf8508-ef4b-4fab-8f35-16ed4134233c",
               "name": "es_enlace",
               "value": "={{ $json.partes[0].toLowerCase().startsWith('https://') }}",
               "type": "boolean"
             },
             {
-              "id": "dd805138-b003-402d-b831-6a3e7016b0c0",
+              "id": "f018ae79-f76d-4d59-a08e-73f42a814299",
               "name": "cliente",
               "value": "={{ ($json.partes[0].toLowerCase().startsWith('https://') ? ($json.partes[1] && $json.partes[1] !== '-' ? $json.partes[1] : '') : (($json.partes[0].includes('__') && /^[A-Za-z0-9_-]+$/.test($json.partes[0].split('__')[0]) && $json.partes[0].split('__')[0].length <= 64) ? $json.partes[0].split('__')[0] : '')) }}",
               "type": "string"
             },
             {
-              "id": "27df61ba-6e12-4694-99a3-0eb08f2bc462",
+              "id": "1e7b953d-3f1a-490d-9115-3215739dad21",
               "name": "etiqueta",
               "value": "={{ $json.partes[0].toLowerCase().startsWith('https://') ? $json.partes[0] + ' (' + (($json.partes[1] && $json.partes[1] !== '-' ? $json.partes[1] : '') ? 'cliente: ' + ($json.partes[1] && $json.partes[1] !== '-' ? $json.partes[1] : '') : 'sin cliente') + ')' : $json.partes[0] }}",
               "type": "string"
             },
             {
-              "id": "b2be314c-c82a-4ac9-b122-e0886f929514",
+              "id": "1d7b5e41-3bbc-4f5a-94f8-bbc823754608",
               "name": "language",
               "value": "en",
               "type": "string"
             },
             {
-              "id": "31a83cf0-5b35-4a09-bbc3-e34c14f51eeb",
+              "id": "69427d65-aa60-4e38-be95-eccc5f1f85d7",
               "name": "mazo",
               "value": "={{ (($json.partes[1 + ($json.partes[0].toLowerCase().startsWith('https://') ? 1 : 0)]) || 'aula').toLowerCase() }}",
               "type": "string"
             },
             {
-              "id": "01d3c2ce-1f7b-4d4c-a65b-14a0bf0c08c8",
+              "id": "a1f7fa64-8501-4ff7-bd99-0c93d8ec62ca",
               "name": "cantidad",
               "value": "={{ String(Number(($json.partes[2 + ($json.partes[0].toLowerCase().startsWith('https://') ? 1 : 0)] || '10'))) }}",
               "type": "string"
             },
             {
-              "id": "19d57f38-4458-44e0-8481-15dbb0f2f860",
+              "id": "1b91918b-42c0-4384-93e6-3ab48605adda",
               "name": "original",
               "value": "={{ $json.partes.join(' ') }}",
               "type": "string"
             },
             {
-              "id": "0819a61e-726e-400e-82eb-43f96b6e3c9d",
+              "id": "a6d37526-b013-4bdf-b49a-b5f17a754ec0",
               "name": "formato_ok",
               "value": "={{ !$json.partes[0].toLowerCase().startsWith('http://') && $json.partes.length <= 3 + ($json.partes[0].toLowerCase().startsWith('https://') ? 1 : 0) && (!$json.partes[0].toLowerCase().startsWith('https://') || !$json.partes[1] || $json.partes[1] === '-' || /^[A-Za-z0-9_-]{1,64}$/.test($json.partes[1])) && /^[a-z0-9_-]+$/.test((($json.partes[1 + ($json.partes[0].toLowerCase().startsWith('https://') ? 1 : 0)]) || 'aula').toLowerCase()) && (($json.partes[1 + ($json.partes[0].toLowerCase().startsWith('https://') ? 1 : 0)]) || 'aula').toLowerCase().length <= 40 && /^[0-9]+$/.test(($json.partes[2 + ($json.partes[0].toLowerCase().startsWith('https://') ? 1 : 0)] || '10')) && ($json.partes[2 + ($json.partes[0].toLowerCase().startsWith('https://') ? 1 : 0)] || '10').length <= 3 && Number(($json.partes[2 + ($json.partes[0].toLowerCase().startsWith('https://') ? 1 : 0)] || '10')) >= 1 && Number(($json.partes[2 + ($json.partes[0].toLowerCase().startsWith('https://') ? 1 : 0)] || '10')) <= 300 }}",
               "type": "boolean"
@@ -364,7 +440,7 @@
         },
         "options": {}
       },
-      "id": "ec98aba8-981f-4d89-a78b-5ec506ac7d46",
+      "id": "8804a108-df62-4582-b2bb-98cbf22b5659",
       "name": "Datos del mensaje",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -384,7 +460,7 @@
           },
           "conditions": [
             {
-              "id": "2fb13e76-a3b8-473d-8fd3-c3679b77ed30",
+              "id": "8c2ba768-415b-4240-997d-7d1826517b4f",
               "leftValue": "={{ $json.formato_ok }}",
               "operator": {
                 "type": "boolean",
@@ -397,7 +473,7 @@
         },
         "options": {}
       },
-      "id": "2a7be3a2-3dd1-4e07-b1b0-1a733d257905",
+      "id": "97bd191c-6d9c-4956-bd70-73d2ed0fb8b3",
       "name": "¿Formato válido?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -411,7 +487,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "b3542778-cdd6-4d84-85d7-c3b35cffa4a8",
+              "id": "e7041350-1689-4f1c-87b9-cb991d62683a",
               "name": "texto",
               "value": "={{ ('Formato no válido: «' + $json.original + '». Escribe: nombre-del-audio [mazo] [cantidad], o con un enlace: enlace-https [cliente] [mazo] [cantidad] (la segunda palabra es siempre el cliente; usa - si no hay). Ejemplos: prueba01__bank-loan.mp3 podcast 8 — https://youtu.be/XXXX a014 podcast 8. Mazo y cantidad son opcionales (por defecto aula y 10); la cantidad va de 1 a 300. Los enlaces deben ser https y uno solo. Si querías mandar las oraciones, envíalas como archivo .txt.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -420,7 +496,7 @@
         },
         "options": {}
       },
-      "id": "4c22ff8c-245b-46bd-8ab5-1351997ac998",
+      "id": "62a5409e-9042-4e23-92a0-4e56880b737c",
       "name": "Texto de formato",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -447,7 +523,7 @@
           }
         }
       },
-      "id": "ccded296-bbb9-45e6-bd00-4e76763abebe",
+      "id": "1aaee06d-1cda-42ab-886b-92dc82aef998",
       "name": "Crear trabajo",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -467,7 +543,7 @@
           },
           "conditions": [
             {
-              "id": "76affb6c-7249-483e-a34f-734800b9a867",
+              "id": "6f43f08f-a78e-42cb-9519-6957003d6d86",
               "leftValue": "={{ $json.statusCode }}",
               "operator": {
                 "type": "number",
@@ -480,7 +556,7 @@
         },
         "options": {}
       },
-      "id": "b4403b83-53c0-48d7-a3ae-62fda495bde3",
+      "id": "8413ca83-e557-42fd-a6fb-6796bf5cce2f",
       "name": "¿Aceptado?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -494,7 +570,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "7d225942-f89e-40c1-a604-417bfd0c04f2",
+              "id": "cfa230fa-fcf0-467b-a8b7-7bfa730ac24e",
               "name": "texto",
               "value": "={{ ('No se pudo pedir la transcripción de ' + $('Datos del mensaje').first().json.etiqueta + ' (HTTP ' + $json.statusCode + '): ' + (typeof $json.body.detail === 'string' ? $json.body.detail : JSON.stringify($json.body.detail))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -503,7 +579,7 @@
         },
         "options": {}
       },
-      "id": "3031dd64-a27d-4572-93d6-de4fc47af24c",
+      "id": "dd190284-2595-4922-8475-c6f944a2765d",
       "name": "Texto de rechazo",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -523,7 +599,7 @@
           "parse_mode": "HTML"
         }
       },
-      "id": "2911cfca-3da4-43f7-a810-4c237b61e0fc",
+      "id": "94c306d4-f4bc-4d5b-951b-5306c55fcbfd",
       "name": "Aviso recibido",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
@@ -538,7 +614,7 @@
         "amount": 5,
         "unit": "seconds"
       },
-      "id": "950948ff-1b2e-4b39-939f-155c60eda2f5",
+      "id": "cf246f1d-8bef-4fca-977e-b177622bf8d3",
       "name": "Esperar 5 s",
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
@@ -546,7 +622,7 @@
         2400,
         -180
       ],
-      "webhookId": "3648e082-65ac-4f9f-8513-6be86dbf8819"
+      "webhookId": "e3d749b0-c7e8-4530-b505-0c1b83f7d7fe"
     },
     {
       "parameters": {
@@ -556,7 +632,7 @@
         "genericAuthType": "httpHeaderAuth",
         "options": {}
       },
-      "id": "281b28c3-dc3f-4ad0-9adf-0f3c7b9e507a",
+      "id": "65008d68-3c64-40bd-8a01-bddef03f1e02",
       "name": "Consultar estado",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -576,7 +652,7 @@
           },
           "conditions": [
             {
-              "id": "00c29595-3f4b-4c6c-91dc-d627d7b4422d",
+              "id": "38f7fc94-ccb0-4034-9aa8-86d0a9ebc079",
               "leftValue": "={{ $json.status }}",
               "operator": {
                 "type": "string",
@@ -589,7 +665,7 @@
         },
         "options": {}
       },
-      "id": "e0e64a9f-2a5a-41cf-9b31-4827a86e3ba9",
+      "id": "93325756-8d5a-4b7a-a796-98412bc429d3",
       "name": "¿Terminó bien?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -603,13 +679,13 @@
         "assignments": {
           "assignments": [
             {
-              "id": "975f9d53-eb14-4c94-b660-7770d637557a",
+              "id": "d7b29e9b-488a-440e-ba81-dcedd8d11ab8",
               "name": "prompt_url",
               "value": "={{ '/jobs/' + $json.job_id + '/prompt' }}",
               "type": "string"
             },
             {
-              "id": "dd635c56-82f8-4445-89ec-7b47f7c70161",
+              "id": "bf8a7d2b-6d35-453f-95a8-48b8592c0ae0",
               "name": "nombre",
               "value": "={{ $json.source_name || $('Datos del mensaje').first().json.file_name }}",
               "type": "string"
@@ -618,7 +694,7 @@
         },
         "options": {}
       },
-      "id": "b0ce94f3-56ea-4a1d-b1b0-fbdfb4172970",
+      "id": "370496cc-1551-42e7-aa51-a27bf7729660",
       "name": "Nombre del archivo",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -642,7 +718,7 @@
           }
         }
       },
-      "id": "d82f67ee-f263-4d2a-b36a-9e67b07c6a01",
+      "id": "c06aba8c-8d08-4cf1-87cc-b8b3c2d6bf80",
       "name": "Descargar prompt de arranque",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -656,7 +732,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "5d1c8159-8fd0-4a94-b746-8515a6e218bc",
+              "id": "1aa5f535-8bc2-4ab7-9d58-fd9ba5b68cf1",
               "name": "texto",
               "value": "={{ String($json.data).trim() }}",
               "type": "string"
@@ -665,7 +741,7 @@
         },
         "options": {}
       },
-      "id": "200478ef-3cb4-476c-9f15-fe7e78a7da7a",
+      "id": "b9449529-db9f-4f63-a53e-24de09027b0f",
       "name": "Armar texto",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -683,7 +759,7 @@
           "fileName": "={{ $('Nombre del archivo').first().json.nombre.replace(/\\.[^.]+$/, '') + '.txt' }}"
         }
       },
-      "id": "4382dcf8-e38b-43c0-b3ea-2cba9c4b308c",
+      "id": "a5f8d342-cb4c-420c-990b-ffae315dfba0",
       "name": "Crear .txt",
       "type": "n8n-nodes-base.convertToFile",
       "typeVersion": 1.1,
@@ -703,7 +779,7 @@
           "caption": "={{ 'Transcripción de ' + $('Nombre del archivo').first().json.nombre + ' (' + ($('Datos del mensaje').first().json.cliente ? 'cliente: ' + $('Datos del mensaje').first().json.cliente : 'sin cliente') + ').\\n\\nSiguiente paso: pega TODO este archivo en tu modelo e invoca tu skill de oraciones. Ya trae el prompt de arranque con el mazo ' + $('Datos del mensaje').first().json.mazo + ' y ' + $('Datos del mensaje').first().json.cantidad + ' oraciones (si quieres palabras nuevas, agrega al final una línea «Palabras: ...»).\\n\\nCuando tengas las oraciones, mándame aquí un .txt que empiece con la línea @deck: ' + $('Datos del mensaje').first().json.mazo + ' y llámalo ' + $('Nombre del archivo').first().json.nombre.replace(/\\.[^.]+$/, '') + '.txt para armar el mazo.' }}"
         }
       },
-      "id": "6d226e5b-07aa-44e6-ae75-402d5b3f0b9e",
+      "id": "c18bc73a-76ea-4871-b8f7-ecc5c8c2988d",
       "name": "Enviar .txt",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
@@ -723,7 +799,7 @@
           },
           "conditions": [
             {
-              "id": "89f8f9cf-ba2d-4ad0-b468-94025cf06564",
+              "id": "40a4475e-63f9-42ab-ae81-40a95c0f14f3",
               "leftValue": "={{ $json.status }}",
               "operator": {
                 "type": "string",
@@ -736,7 +812,7 @@
         },
         "options": {}
       },
-      "id": "3655059e-85e1-4217-b8b2-25413e328b97",
+      "id": "29e9aa2d-163c-401d-8c98-cd1381b2658d",
       "name": "¿Falló?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -750,7 +826,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "aa316999-cac4-400f-a687-33786d45d573",
+              "id": "1183149e-b573-4559-a8bd-50404e390c45",
               "name": "texto",
               "value": "={{ ('Falló la transcripción de ' + $('Datos del mensaje').first().json.etiqueta + ': ' + ($json.error || 'sin detalle') + ' (trabajo ' + $json.job_id + ')').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -759,7 +835,7 @@
         },
         "options": {}
       },
-      "id": "6fe5fd7f-15f5-45e2-9349-311bc892c49d",
+      "id": "ac6a3ec4-a7bb-4ba6-bcc8-e24f85508dab",
       "name": "Texto de error",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -773,85 +849,85 @@
         "assignments": {
           "assignments": [
             {
-              "id": "b82702da-5ab6-4353-8c32-779f004f31c2",
+              "id": "0266377a-aeeb-4373-b916-9e744ab49940",
               "name": "file_name",
               "value": "={{ $json.messages[0].file_name || '(sin nombre)' }}",
               "type": "string"
             },
             {
-              "id": "7ae511b9-2cb2-4d8c-a865-496238d64f7b",
+              "id": "33929045-473d-4aa0-9872-fe67ad839e5d",
               "name": "caption",
               "value": "={{ $json.messages[0].caption || '' }}",
               "type": "string"
             },
             {
-              "id": "5007ee56-3b69-4e71-8a6e-1e250acacc5d",
+              "id": "c8e12238-1db8-4c18-b6f8-83426158828d",
               "name": "sentences",
               "value": "={{ $json.messages[0].text }}",
               "type": "string"
             },
             {
-              "id": "862c858a-6c7c-441a-b311-cb3697e9d17c",
+              "id": "b153da47-65e7-45a5-9b93-bf89f119b300",
               "name": "problema",
               "value": "={{ $json.messages[0].problem || '' }}",
               "type": "string"
             },
             {
-              "id": "db81057a-2e62-48d9-a3ec-f5a8496c723a",
+              "id": "2bc82c3e-3801-4b98-bce0-2c4ba4c9e6e4",
               "name": "tiene_problema",
               "value": "={{ !!$json.messages[0].problem }}",
               "type": "boolean"
             },
             {
-              "id": "8f32ce00-d96e-4edc-9b2a-7051029ad07f",
+              "id": "14eda30a-6bab-4d38-90b8-c401cd8f6ff1",
               "name": "estado",
               "value": "={{ ($json.messages[0].match || {}).status || '' }}",
               "type": "string"
             },
             {
-              "id": "5462b2f6-b516-43d7-81d6-41da86591d50",
+              "id": "b8c66598-158d-420f-a70a-31bc7d132746",
               "name": "es_ambiguo",
               "value": "={{ ($json.messages[0].match || {}).status === 'ambiguous' }}",
               "type": "boolean"
             },
             {
-              "id": "2cfcd313-dbed-423a-9d89-c58f06632073",
+              "id": "7a633a94-91c7-458a-8bff-b72f6ae6e847",
               "name": "pie_invalido",
               "value": "={{ ($json.messages[0].match || {}).status === 'bad_caption' }}",
               "type": "boolean"
             },
             {
-              "id": "310a235c-177c-4903-902f-e31d1cdb61aa",
+              "id": "24e86643-2e91-4ebf-9ed4-12294bd4c1f6",
               "name": "client_ref",
               "value": "={{ ($json.messages[0].match || {}).client_ref || '' }}",
               "type": "string"
             },
             {
-              "id": "b98b9f68-c30f-4ad9-8ff9-9a90ae15bb94",
+              "id": "2e3cdf4e-9abf-4a95-a61c-9cf7fa03cfa4",
               "name": "source_job",
               "value": "={{ ($json.messages[0].match || {}).source_job || '' }}",
               "type": "string"
             },
             {
-              "id": "c7417c93-bff4-4473-bb11-8f4098eaf769",
+              "id": "49977b4c-c06f-446f-872a-da27499a1335",
               "name": "ya_armado",
               "value": "={{ ($json.messages[0].match || {}).already_armed === true }}",
               "type": "boolean"
             },
             {
-              "id": "9febe534-c774-447d-b314-071831255eb7",
+              "id": "49a708f0-683e-4ff5-a7f2-0349956b0cb3",
               "name": "candidatas",
               "value": "={{ (($json.messages[0].match || {}).candidates || []).join(', ') }}",
               "type": "string"
             },
             {
-              "id": "cd608323-c930-40bf-8513-b02e9637702a",
+              "id": "58e33e3f-fd8f-411c-9f61-22e619aa7564",
               "name": "ejemplo",
               "value": "={{ (($json.messages[0].match || {}).candidates || [])[0] ? (($json.messages[0].match || {}).candidates[0].replace(/\\.[^.]+$/, '') + '.txt') : 'nombre-del-audio.txt' }}",
               "type": "string"
             },
             {
-              "id": "6f533f20-3a99-429e-bd53-c3a92e451311",
+              "id": "afbfd583-437e-40ed-9020-43e1dd8cf927",
               "name": "cliente",
               "value": "={{ ($json.messages[0].match || {}).client_ref ? ('cliente: ' + ($json.messages[0].match || {}).client_ref) : 'sin cliente' }}",
               "type": "string"
@@ -860,7 +936,7 @@
         },
         "options": {}
       },
-      "id": "8e059901-f5c1-4261-8fa4-a759844475bf",
+      "id": "1231b5ae-80c7-4a65-9031-0b7a7d7478d8",
       "name": "Datos del documento",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -880,7 +956,7 @@
           },
           "conditions": [
             {
-              "id": "7a8b8cf1-fb63-4d58-8a22-8ba2843565f6",
+              "id": "ac99c748-8f15-4371-89b9-141a4ba1d154",
               "leftValue": "={{ $json.tiene_problema }}",
               "operator": {
                 "type": "boolean",
@@ -893,7 +969,7 @@
         },
         "options": {}
       },
-      "id": "391681fb-c75b-46de-827a-6925befb61eb",
+      "id": "b7162816-48b5-48ae-bcdc-5f6c424f9940",
       "name": "¿Archivo con problema?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -907,7 +983,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "ff3dfbad-bb5a-4750-a67a-2145e06240ab",
+              "id": "3d9a1fe1-4f13-486a-9534-ef993e0ef52b",
               "name": "texto",
               "value": "={{ ('No pude usar el archivo «' + $json.file_name + '»: ' + $json.problema.replace(/[.\\s]+$/, '') + '. No se armó ningún mazo (no pude identificar de qué cliente es).').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -916,7 +992,7 @@
         },
         "options": {}
       },
-      "id": "7ff6498f-b649-4fda-82d4-326c2db4d1ce",
+      "id": "fb8a7711-adc8-470d-a2c1-6790222645fb",
       "name": "Texto de problema",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -936,7 +1012,7 @@
           },
           "conditions": [
             {
-              "id": "f5a5ba81-ca8e-4d94-bee5-840208679825",
+              "id": "14914e42-2e15-4eac-9185-19d87d97acea",
               "leftValue": "={{ $json.es_ambiguo }}",
               "operator": {
                 "type": "boolean",
@@ -949,7 +1025,7 @@
         },
         "options": {}
       },
-      "id": "04f4890d-fd45-48fe-bf07-68ea9dcdac83",
+      "id": "c7f6f61c-3eea-472d-b9e6-8c94d45911f7",
       "name": "¿Hay varias pendientes?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -963,7 +1039,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "ec1692be-7694-4900-9eeb-80d994c49895",
+              "id": "78721581-4928-42c0-82b0-319388fce01e",
               "name": "texto",
               "value": "={{ ('Hay varias transcripciones pendientes y no sé de cuál es «' + $json.file_name + '»: ' + $json.candidatas + '. No se armó ningún mazo. ' + 'Reenvía el .txt con el nombre del audio (por ejemplo ' + $json.ejemplo + ') o con el cliente como pie de foto (solo sirve si ese cliente tiene una sola pendiente).').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -972,7 +1048,7 @@
         },
         "options": {}
       },
-      "id": "ff1a8b59-870a-4e07-8065-f7bbcb54ceef",
+      "id": "d88ea0ba-5d6d-4318-a24c-52566f253aba",
       "name": "Texto de pendientes",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -992,7 +1068,7 @@
           },
           "conditions": [
             {
-              "id": "ef3a8924-1e89-4538-9f2a-61096afc347f",
+              "id": "71acd46b-69ed-4178-8efd-eb0246f3370d",
               "leftValue": "={{ $json.pie_invalido }}",
               "operator": {
                 "type": "boolean",
@@ -1005,7 +1081,7 @@
         },
         "options": {}
       },
-      "id": "14416656-7189-455d-85d0-8e2a73577a89",
+      "id": "52eab7c0-ec85-4ddc-8924-3cead5e561a0",
       "name": "¿Pie inválido?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -1019,7 +1095,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "82ce6226-f408-4b4b-8907-b4bc34591dbb",
+              "id": "44962481-be75-41af-8fb1-6b227cd5c3a7",
               "name": "texto",
               "value": "={{ ('El pie de foto «' + $json.caption + '» no es un cliente válido (letras, números, _ y -, hasta 64). No se armó ningún mazo (cliente sin identificar). Reenvía el archivo con otro pie o sin pie.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -1028,7 +1104,7 @@
         },
         "options": {}
       },
-      "id": "423fa0a1-92d1-4170-b511-df6e595cada5",
+      "id": "bfa18e74-9ebb-477c-ad9f-9a8202d41904",
       "name": "Texto de pie inválido",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1055,7 +1131,7 @@
           }
         }
       },
-      "id": "d3275bce-eb67-41f6-ba29-031a7e8757b4",
+      "id": "6c0f634f-53dd-441f-89ad-0b404cc71f3b",
       "name": "Crear trabajo armar",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -1075,7 +1151,7 @@
           },
           "conditions": [
             {
-              "id": "ccbdda3b-bca5-439b-9297-4981ae48b2f1",
+              "id": "17517030-4c60-499f-bea2-5afce561068c",
               "leftValue": "={{ $json.statusCode }}",
               "operator": {
                 "type": "number",
@@ -1088,7 +1164,7 @@
         },
         "options": {}
       },
-      "id": "9acb8fbd-3bae-4e5d-9910-521d82a10d0b",
+      "id": "eadc9249-d729-48e5-83fb-5b65af53e35c",
       "name": "¿Armar aceptado?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -1102,7 +1178,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "2d16e67c-2856-442e-bf81-90a5314b9faa",
+              "id": "a30fdd9a-c4ec-426a-91c9-6b04679a4018",
               "name": "texto",
               "value": "={{ ('No se pudo armar el mazo de «' + $('Datos del documento').first().json.file_name + '» (' + $('Datos del documento').first().json.cliente + ') (HTTP ' + $json.statusCode + '): ' + (typeof $json.body.detail === 'string' ? $json.body.detail : JSON.stringify($json.body.detail))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -1111,7 +1187,7 @@
         },
         "options": {}
       },
-      "id": "ac138e13-3d44-4dbb-afe2-8194b905932f",
+      "id": "2eed34fa-f06d-4985-b071-aded8e585356",
       "name": "Texto de rechazo armar",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1131,7 +1207,7 @@
           "parse_mode": "HTML"
         }
       },
-      "id": "896d488a-129d-4791-9d11-630ba39dca3c",
+      "id": "b1b22b51-dc77-44c5-a71a-ded83b4db661",
       "name": "Aviso armando",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
@@ -1146,7 +1222,7 @@
         "amount": 5,
         "unit": "seconds"
       },
-      "id": "34af25c5-4e27-4eab-b5fe-64510f425391",
+      "id": "5fc44dbb-11b8-410b-8740-c9a95010a9bd",
       "name": "Esperar 5 s (armar)",
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
@@ -1154,7 +1230,7 @@
         2640,
         720
       ],
-      "webhookId": "89c4c286-95de-4f4f-91b4-42bb9ade8824"
+      "webhookId": "7b18eb83-7bbc-443d-80a6-be4705e12e68"
     },
     {
       "parameters": {
@@ -1164,7 +1240,7 @@
         "genericAuthType": "httpHeaderAuth",
         "options": {}
       },
-      "id": "2b4b5143-206c-4860-87c8-de0431dbef64",
+      "id": "26ae9a92-2fd2-4189-b03f-c8aba0dd7b4b",
       "name": "Consultar estado (armar)",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -1184,7 +1260,7 @@
           },
           "conditions": [
             {
-              "id": "426c4831-b225-4da0-b35f-248bedd94b61",
+              "id": "e63ea857-6c0a-43de-b039-1be32b07677e",
               "leftValue": "={{ $json.status }}",
               "operator": {
                 "type": "string",
@@ -1197,7 +1273,7 @@
         },
         "options": {}
       },
-      "id": "6dde1eef-ca7d-4d6f-811e-9341c5ca6505",
+      "id": "246da44c-8e1c-4209-b298-af0f434d6203",
       "name": "¿Mazo listo?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -1221,7 +1297,7 @@
           }
         }
       },
-      "id": "a4a5ab2c-7ebd-4301-9e15-0a5d96feba0e",
+      "id": "be4f1773-ced7-4eb1-8ac6-2b5e255da9c9",
       "name": "Descargar mazo",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -1241,7 +1317,7 @@
           "caption": "={{ 'Mazo de «' + $('Datos del documento').first().json.file_name + '» (' + $('Datos del documento').first().json.cliente + ')' + ($('Datos del documento').first().json.cliente === 'sin cliente' ? '' : '\\n\\nSi quieres seguir con más mazos de este mismo cliente, mándame las nuevas oraciones en un .txt con el MISMO nombre de archivo («' + $('Datos del documento').first().json.file_name + '»): así sé para quién son.') }}"
         }
       },
-      "id": "4fb481e0-dd5c-4464-b299-57885c89ae9f",
+      "id": "2de10ed2-48ee-4905-bff3-af4214cbf57a",
       "name": "Enviar mazo",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
@@ -1261,7 +1337,7 @@
           },
           "conditions": [
             {
-              "id": "4fe83660-0a34-4050-a443-993794b39d16",
+              "id": "4cf35c71-d8e2-48e5-87a6-40ab4f16cc56",
               "leftValue": "={{ $json.status }}",
               "operator": {
                 "type": "string",
@@ -1274,7 +1350,7 @@
         },
         "options": {}
       },
-      "id": "5df66251-d2ae-4276-89b1-26be48b1e00a",
+      "id": "10f37537-8362-476b-80b8-eaa38e8ecea5",
       "name": "¿Armado falló?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -1288,7 +1364,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "fd7f5772-741e-4b7c-82f7-f24bc0dd506d",
+              "id": "7539f419-9908-4529-bf85-de39d6ffeade",
               "name": "texto",
               "value": "={{ ('Falló el armado del mazo de «' + $('Datos del documento').first().json.file_name + '» (' + $('Datos del documento').first().json.cliente + '): ' + ($json.error || 'sin detalle') + ' (trabajo ' + $json.job_id + ')').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -1297,7 +1373,7 @@
         },
         "options": {}
       },
-      "id": "aa0f44c4-87a2-4c8e-b613-452764dd51d2",
+      "id": "26b90976-1f6b-4f6d-8d74-66e22d42532e",
       "name": "Texto de error armar",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1311,49 +1387,49 @@
         "assignments": {
           "assignments": [
             {
-              "id": "0773035a-d8f8-49db-a4e2-983652002bb4",
+              "id": "54b216ab-25d6-4f4d-a64f-b12193f7bc4f",
               "name": "partes",
               "value": "={{ $json.partes }}",
               "type": "array"
             },
             {
-              "id": "b2f7d235-174f-441f-8efb-2dc1f15974f5",
+              "id": "2dc48532-528e-4e3c-86c8-1771648b9f2f",
               "name": "es_envio",
               "value": "={{ $json.partes[0].toLowerCase() === 'enviar' }}",
               "type": "boolean"
             },
             {
-              "id": "865da1b6-9d4e-43dc-8d12-b02d7c918e18",
+              "id": "d8d90ce7-ee76-40c6-876b-64adade3ad48",
               "name": "parecido",
               "value": "={{ $json.partes[0].toLowerCase() !== 'enviar' && /^(env[ií][aá]r?|env[ií]ad[oa]|env[ií]ame|env[ií]ar[a-z]{1,2}|enviarr|emviar|enbiar|eviar|eniar|enviae|enviar[:,;.!]+)$/.test($json.partes[0].toLowerCase()) }}",
               "type": "boolean"
             },
             {
-              "id": "a7739b16-9191-46c6-a831-ff332ff2d790",
+              "id": "97806a0d-5f95-44ba-af6f-5316494d6cf5",
               "name": "codigo",
               "value": "={{ ($json.partes[1] || '').toLowerCase() }}",
               "type": "string"
             },
             {
-              "id": "954bb55c-6c1b-4a43-bd10-e81e558a081c",
+              "id": "aa59137d-6565-4a04-bf82-e9a310fe27a0",
               "name": "lote",
               "value": "={{ $json.partes[2] || '' }}",
               "type": "string"
             },
             {
-              "id": "31834f36-2ce4-4547-a7aa-d0e4aca3c3ae",
+              "id": "69fb0c67-cee8-4766-a613-d60e7cd9bd20",
               "name": "formato_ok",
               "value": "={{ $json.partes.length === 3 && /^[A-Za-z0-9_-]{1,64}$/.test($json.partes[1]) && /^[0-9]{1,6}$/.test($json.partes[2]) && Number($json.partes[2]) >= 1 && Number($json.partes[2]) <= 100000 }}",
               "type": "boolean"
             },
             {
-              "id": "347033fd-ef94-48d1-8f1c-dcf15c9c03de",
+              "id": "d8147092-ddca-4c7f-bb34-e9de62d3a500",
               "name": "linea",
               "value": "={{ $json.partes.length >= 3 ? 'enviar ' + $json.partes[1] + ' ' + $json.partes[2] : 'enviar <código> <lote>' }}",
               "type": "string"
             },
             {
-              "id": "885f5a7f-66fb-4d7c-8cf8-64130c30f51e",
+              "id": "d4208943-37b0-4f1c-b757-ed20621db7e5",
               "name": "original",
               "value": "={{ $json.partes.join(' ') }}",
               "type": "string"
@@ -1362,7 +1438,7 @@
         },
         "options": {}
       },
-      "id": "8076c9c1-b84e-459b-885e-7cf21d47820d",
+      "id": "bd6b5cd3-3ddb-4b66-ae69-ca5d118e0952",
       "name": "Datos del comando",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1382,7 +1458,7 @@
           },
           "conditions": [
             {
-              "id": "e39d82c4-e3d8-49d2-a8b3-6ae57b32662a",
+              "id": "5fb5cbd0-3f48-4c09-b2c3-204d1ac04b11",
               "leftValue": "={{ $json.es_envio }}",
               "operator": {
                 "type": "boolean",
@@ -1395,7 +1471,7 @@
         },
         "options": {}
       },
-      "id": "8c820422-7359-4556-8804-15ea5d2de318",
+      "id": "fb7075d8-9c59-4fda-9e45-af7da96af4f3",
       "name": "¿Es comando enviar?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -1415,7 +1491,7 @@
           },
           "conditions": [
             {
-              "id": "cb6d0847-9bd1-497c-8b45-b0bd82e82693",
+              "id": "32efe30b-be12-483c-adce-8d6aa3abc30b",
               "leftValue": "={{ $json.formato_ok }}",
               "operator": {
                 "type": "boolean",
@@ -1428,7 +1504,7 @@
         },
         "options": {}
       },
-      "id": "9e66386d-56d3-446f-a528-f3c746eb3cb4",
+      "id": "065390eb-a31e-47c2-a0a6-008c6b183d03",
       "name": "¿Envío bien escrito?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -1448,7 +1524,7 @@
           },
           "conditions": [
             {
-              "id": "8e3d5458-4dc7-408d-a822-7d501f0088ed",
+              "id": "106b0c62-6f5f-4efd-8dc0-1e4b5823d815",
               "leftValue": "={{ $json.parecido }}",
               "operator": {
                 "type": "boolean",
@@ -1461,7 +1537,7 @@
         },
         "options": {}
       },
-      "id": "480aa7dd-b639-4bc5-aeab-c08975dfc8da",
+      "id": "d8db7c2f-73da-460d-8f5e-f4719d7fb629",
       "name": "¿Palabra parecida?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -1475,7 +1551,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "41afa3ed-155d-429b-8d3f-cdb722876043",
+              "id": "a028581d-111c-4a75-8a4e-a19e92f9b65c",
               "name": "texto",
               "value": "={{ ('Formato de envío no válido: «' + $json.original + '». Escribe exactamente: enviar <código> <lote> (el código con letras, números, _ o -, y el lote un número de 1 en adelante). Ejemplo: enviar a014 3. No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -1484,7 +1560,7 @@
         },
         "options": {}
       },
-      "id": "bdc639a4-d943-4ea1-b5e2-430b72cab2d0",
+      "id": "0f675f95-f511-4962-987d-7418b36d0971",
       "name": "Texto de formato de envío",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1498,7 +1574,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "403e52b0-6c7c-4fdb-bb3b-0a7f6a007e82",
+              "id": "a0b57cfc-9fa4-4065-acbd-6926d9cef719",
               "name": "texto",
               "value": "={{ ('No envié nada: «' + $json.partes[0] + '» no es el comando exacto. Para enviar escribe exactamente: ' + $json.linea).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -1507,7 +1583,7 @@
         },
         "options": {}
       },
-      "id": "2febcfd4-9e48-4de3-a4f4-67ee6bf0c456",
+      "id": "31e589e1-7fac-41bb-9666-2170fd19f295",
       "name": "Texto de palabra parecida",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1521,7 +1597,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "219d1a89-ba21-4fe7-83c3-0f88b90621f0",
+              "id": "25312c93-084d-480e-9955-409be42b38b9",
               "name": "remitente",
               "value": "Nombre del negocio <REEMPLAZAR_CON_EL_CORREO_DEL_NEGOCIO>",
               "type": "string"
@@ -1530,7 +1606,7 @@
         },
         "options": {}
       },
-      "id": "39d614e6-174a-483c-b9bf-cdc7f2a6691b",
+      "id": "93b8098d-5f7c-44c4-8769-ea0ac247b898",
       "name": "Remitente del correo",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1550,7 +1626,7 @@
           },
           "conditions": [
             {
-              "id": "be9beabf-ed98-425b-978c-159822824cf5",
+              "id": "0ea6d3e9-ba14-47ee-8462-f12bfa3f871f",
               "leftValue": "={{ !$json.remitente.includes('REEMPLAZAR') }}",
               "operator": {
                 "type": "boolean",
@@ -1563,7 +1639,7 @@
         },
         "options": {}
       },
-      "id": "d12949a4-2dbc-446c-bfb1-620e8afb82d8",
+      "id": "6d300416-04d0-4812-aa27-6ea2f33a7cf4",
       "name": "¿Remitente configurado?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -1577,7 +1653,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "6adb7590-8298-4411-adde-8ce9f6f4a8f3",
+              "id": "c7c6c5d9-fd2a-4faf-8bae-09de67b888bb",
               "name": "texto",
               "value": "={{ ('Todavía no está configurado el remitente del correo. Abre el nodo «Remitente del correo» del flujo, escribe el correo del negocio y vuelve a mandar el comando. No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -1586,7 +1662,7 @@
         },
         "options": {}
       },
-      "id": "9bf50441-3fc2-4633-a26f-150a9ef01a61",
+      "id": "476286c4-1b0a-4ad3-98f3-978341594d4f",
       "name": "Texto sin remitente",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1610,7 +1686,7 @@
           }
         }
       },
-      "id": "1eca92f6-fe6c-4507-a973-717ad6dc1e8e",
+      "id": "c5cf2a8a-b893-477e-8b40-74ee3e3cae66",
       "name": "Pedir datos del envío",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -1631,7 +1707,7 @@
           },
           "conditions": [
             {
-              "id": "77c010ff-08b5-4c62-a1d7-687e22e05149",
+              "id": "501bf41c-f58d-47f4-92c8-8d596a64426d",
               "leftValue": "={{ $json.statusCode }}",
               "operator": {
                 "type": "number",
@@ -1644,7 +1720,7 @@
         },
         "options": {}
       },
-      "id": "6e618682-e633-456f-9e18-eb5cc81728ae",
+      "id": "1e8f1e74-d8b0-450c-8e1b-3f3a3ffbaafc",
       "name": "¿Hay datos del envío?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -1658,7 +1734,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "39c4870c-d624-4f51-96c6-f55d26be9f8b",
+              "id": "6d6dae94-09ff-40c3-bfba-2831e849fc09",
               "name": "texto",
               "value": "={{ (() => { const c = $('Datos del comando').first().json; const d = $json.body.detail; const m = (($json.body.detail && typeof $json.body.detail === 'object') ? $json.body.detail.motivo : ''); const lote = 'lote ' + c.lote + ' de «' + c.codigo + '»'; if ($json.statusCode === 404) return 'No existe el ' + lote + ' (' + (typeof $json.body.detail === 'string' ? $json.body.detail : JSON.stringify($json.body.detail)) + '). No se mandó ningún correo.'; if (m === 'lote_ya_enviado') return 'Ya se había enviado el ' + lote + '. No se mandó ningún correo.'; if (m === 'periodo_vencido') return 'El período de pago de «' + c.codigo + '» venció (primer día sin cobertura: ' + d.vence_el + '). No se mandó ningún correo; el lote queda esperando el pago.'; if (m === 'apkg_no_listo') return 'El .apkg del ' + lote + ' no está listo (estado: ' + d.estado + '). No se mandó ningún correo. Espera a que termine o pídelo de nuevo.'; return 'No se pudo preparar el envío del ' + lote + ' (HTTP ' + $json.statusCode + '): ' + (typeof $json.body.detail === 'string' ? $json.body.detail : JSON.stringify($json.body.detail)) + '. No se mandó ningún correo.'; })().replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -1667,7 +1743,7 @@
         },
         "options": {}
       },
-      "id": "aa06587d-27e4-4c11-a3e9-0b438c03799f",
+      "id": "14d910e1-c86c-4f76-a8a7-8833faca4e14",
       "name": "Texto de envío rechazado",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1691,7 +1767,7 @@
           }
         }
       },
-      "id": "8efe6bd1-7847-4909-affe-b716ace3b964",
+      "id": "0fe32240-894e-4a8a-a4f3-f0aea4a82437",
       "name": "Descargar .apkg del lote",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -1706,7 +1782,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "403ac175-e6b5-4754-b87d-da3bf3b69600",
+              "id": "59929c8b-d197-4238-8683-75a908cab737",
               "name": "texto",
               "value": "={{ ('No pude completar el envío del lote ' + $('Datos del comando').first().json.lote + ' de «' + $('Datos del comando').first().json.codigo + '»: falló una llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -1715,7 +1791,7 @@
         },
         "options": {}
       },
-      "id": "fd1b3ba3-c3bd-470a-bfa9-cd30b31356b6",
+      "id": "997f4095-ff56-4241-b607-1468e8d19de1",
       "name": "Texto envío sin servicio",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1728,7 +1804,7 @@
       "parameters": {
         "jsCode": "const info = $('Pedir datos del envío').first().json.body;\nconst item = $input.first();\nitem.binary.data.fileName = info.nombre_archivo;\nreturn [item];"
       },
-      "id": "e78667a3-61d2-4b5f-a3e2-0a8caf84ca51",
+      "id": "9f06dc21-8c96-442d-82e4-7d83b3df69c2",
       "name": "Nombre del adjunto",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -1749,7 +1825,7 @@
           "fileAttachments": "data"
         }
       },
-      "id": "d0a5a490-b79a-4928-afee-a66d4df1a66c",
+      "id": "7afefe83-6592-4012-accf-cffc9e4a4411",
       "name": "Enviar correo",
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
@@ -1770,7 +1846,7 @@
           },
           "conditions": [
             {
-              "id": "13fb156a-459e-42a8-98d5-560da5dbd8e4",
+              "id": "8839bfbd-dc77-4186-8c3d-8cd860dea02e",
               "leftValue": "={{ Array.isArray($json.accepted) && $json.accepted.length > 0 }}",
               "operator": {
                 "type": "boolean",
@@ -1783,7 +1859,7 @@
         },
         "options": {}
       },
-      "id": "2423b15a-b2fd-4445-b04d-15bc6b907ac7",
+      "id": "c85dee59-7f62-4e66-b41b-59c6de8c7475",
       "name": "¿Correo aceptado?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -1797,7 +1873,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "bf464d0f-27f6-4aa3-8316-d4e084d4d8e1",
+              "id": "f7381e3e-56d7-41ed-88a0-ae212a30a934",
               "name": "texto",
               "value": "={{ ('No pude mandar el correo del lote ' + $('Pedir datos del envío').first().json.body.numero_lote + ' de «' + $('Pedir datos del envío').first().json.body.codigo + '» a ' + $('Pedir datos del envío').first().json.body.email + ': ' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '. No marqué nada: el lote sigue generado. Revisa la credencial SMTP de n8n (correo y contraseña de aplicación) y repite: enviar ' + $('Pedir datos del envío').first().json.body.codigo + ' ' + $('Pedir datos del envío').first().json.body.numero_lote).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -1806,7 +1882,7 @@
         },
         "options": {}
       },
-      "id": "ae7e3d9c-b335-494e-953f-a8e93bc79644",
+      "id": "74246f0c-38ba-4d0a-a33d-170b0b25ca60",
       "name": "Texto correo falló",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1820,7 +1896,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "e9a26d16-cc99-46f6-9cf9-f9fbacae1bbe",
+              "id": "68a0532b-96c1-4841-873f-e6a2b2e876e2",
               "name": "texto",
               "value": "={{ ('El servidor de correo no aceptó el destinatario ' + $('Pedir datos del envío').first().json.body.email + ' (lote ' + $('Pedir datos del envío').first().json.body.numero_lote + ' de «' + $('Pedir datos del envío').first().json.body.codigo + '»). No marqué nada: el lote sigue generado. Revisa el correo del cliente.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -1829,7 +1905,7 @@
         },
         "options": {}
       },
-      "id": "04b9efb2-64ed-4bbc-905b-ffb92f1be98b",
+      "id": "6588b8a3-8e86-43a6-9f39-fb533c82a1c1",
       "name": "Texto correo no aceptado",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1853,7 +1929,7 @@
           }
         }
       },
-      "id": "1085d704-2f35-4eeb-8c9d-1a5df1783028",
+      "id": "1083c0e5-0ce2-428d-9bfd-f2fb8d2bcc13",
       "name": "Marcar lote como enviado",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -1874,7 +1950,7 @@
           },
           "conditions": [
             {
-              "id": "b19acc6d-df17-45ca-b710-a2702a9fe15a",
+              "id": "380eda97-54e4-44ad-b0df-c76bedc62014",
               "leftValue": "={{ $json.statusCode }}",
               "operator": {
                 "type": "number",
@@ -1887,7 +1963,7 @@
         },
         "options": {}
       },
-      "id": "0dbae606-3188-4d42-83ff-dd3349d65f74",
+      "id": "d04741de-1de6-4d4e-8a82-0b2acf78ba09",
       "name": "¿Quedó marcado?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -1901,7 +1977,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "f86a27a0-25e8-4e0a-891f-a4cf3d62b3cb",
+              "id": "e6b5bd39-88fb-48d3-9125-5f08535fab73",
               "name": "texto",
               "value": "={{ ('✅ Enviado el lote ' + $('Pedir datos del envío').first().json.body.numero_lote + ' de ' + $('Pedir datos del envío').first().json.body.nombre + ' (cliente: ' + $('Pedir datos del envío').first().json.body.codigo + ') a ' + $('Pedir datos del envío').first().json.body.email + '. Ya quedó marcado como enviado.' + ($('Pedir datos del envío').first().json.body.cierra_contenido ? ' Fue el último lote de ese contenido: el correo lleva el aviso de último lote.' : '')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -1910,7 +1986,7 @@
         },
         "options": {}
       },
-      "id": "9823845f-497b-4fa7-9d5d-fbd829fbf8ac",
+      "id": "d68fe0ea-cd91-4998-adc5-2c30c4cdb8f2",
       "name": "Texto envío listo",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -1924,7 +2000,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "a6cb0dea-7e12-4933-8261-33666205f252",
+              "id": "30177830-6b93-400d-9848-871027e70773",
               "name": "texto",
               "value": "={{ ('⚠️ El correo del lote ' + $('Pedir datos del envío').first().json.body.numero_lote + ' de «' + $('Pedir datos del envío').first().json.body.codigo + '» SÍ salió a ' + $('Pedir datos del envío').first().json.body.email + ', pero no pude marcar el lote como enviado (' + ($json.body ? 'HTTP ' + $json.statusCode + ': ' + (typeof $json.body.detail === 'string' ? $json.body.detail : JSON.stringify($json.body.detail)) : (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle')) + '). NO lo reenvíes: revisa el servicio y marca el lote como enviado.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
@@ -1933,13 +2009,505 @@
         },
         "options": {}
       },
-      "id": "e1ba043f-2f2e-43e9-98fb-ee0faf785a5b",
+      "id": "89b6f581-96dd-4295-9f66-cb039a61c0dc",
       "name": "Texto correo salió sin marcar",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
       "position": [
         4200,
         -640
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8000/health",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "bf8d0894-5b52-4ba1-b84b-8eb3924ab74e",
+      "name": "Revisar servicio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        -1300
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "e2f8b264-0af4-4932-92bf-36c8b29d0a03",
+              "leftValue": "={{ $json.statusCode }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              },
+              "rightValue": 200
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "54d64dd7-d77b-4636-b4d6-8bc753078349",
+      "name": "¿Servicio responde?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        -1300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8000/db/health",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "cd7eceb5-0063-4e6a-98c9-0ed9848375b9",
+      "name": "Revisar base",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        -1300
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "f7150752-9bef-4149-a396-0dae1367a702",
+              "leftValue": "={{ $json.statusCode }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              },
+              "rightValue": 200
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c6abd8ed-a2e6-487d-999f-ecc45f1041a1",
+      "name": "¿Base responde?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1200,
+        -1300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/reparto/iniciar",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "19348643-5d37-4b4e-8b83-ea9c9de7e0b8",
+      "name": "Reclamar el día",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1440,
+        -1300
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "fcbac6b1-f260-46f0-a1e2-3d5a08dd970f",
+              "leftValue": "={{ $json.statusCode === 200 && $json.body.dia_habil === true && $json.body.primera_vez === true }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "fed641ec-162a-4a39-a39f-181c876c5175",
+      "name": "¿Es la primera vez?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1680,
+        -1300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "6825e496-1691-421d-b46a-9bdc7dd61459",
+      "name": "Fin silencioso del reparto",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1680,
+        -1100
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Chat del operador').first().json.chat_id }}",
+        "text": "={{ ('Empecé con las oraciones de hoy (' + ['domingo','lunes','martes','miércoles','jueves','viernes','sábado'][new Date($json.body.fecha + 'T12:00:00Z').getUTCDay()] + ' ' + $json.body.fecha + '). Te escribo cuando todos los lotes estén listos.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "9a82541f-d836-4c26-87b2-941ebd0f5f59",
+      "name": "Aviso de inicio",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1920,
+        -1300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/lotes/hoy",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 120000,
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "e2ddff30-b74b-441c-897b-d821ee2182dc",
+      "name": "Pedir los lotes de hoy",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2160,
+        -1300
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0cc7b1f8-768d-4588-8691-19f5e56694ca",
+              "leftValue": "={{ $json.statusCode }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              },
+              "rightValue": 200
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1f735696-68e4-4807-8f21-c3eb2576ac14",
+      "name": "¿Lotes pedidos?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2400,
+        -1300
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c7d5ac6a-3fc5-4556-a05e-5b73565e65b8",
+              "name": "texto",
+              "value": "={{ ('⚠️ El reparto de hoy no se completó: ' + ($json.statusCode ? 'el servicio respondió HTTP ' + $json.statusCode + ' (' + (typeof $json.body.detail === 'string' ? $json.body.detail : JSON.stringify($json.body.detail)) + ')' : 'falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + ')') + '. Escribe hoy para reintentar.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "5e4bf3de-1a30-4f16-8307-e9ceea525d02",
+      "name": "Texto reparto falló",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2400,
+        -1100
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "bc6c6fc0-9a59-421b-92a3-28e4cca47150",
+              "name": "fecha",
+              "value": "={{ $json.body.fecha }}",
+              "type": "string"
+            },
+            {
+              "id": "aa609bb4-3e38-4439-b863-1a286b5ebfcd",
+              "name": "dia_habil",
+              "value": "={{ $json.body.dia_habil === true }}",
+              "type": "boolean"
+            },
+            {
+              "id": "39c128b9-476e-4173-9297-64917952b393",
+              "name": "lotes",
+              "value": "={{ $json.body.lotes || [] }}",
+              "type": "array"
+            },
+            {
+              "id": "d9e1c54d-7d78-4624-80a7-1f75eb32a7ef",
+              "name": "sin_lote",
+              "value": "={{ $json.body.sin_lote || [] }}",
+              "type": "array"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "937c33ba-442d-4c48-b83c-cb9efea0486c",
+      "name": "Datos del reparto",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2640,
+        -1300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "d9f31a2a-b4b2-423f-9182-1a68173130ad",
+              "leftValue": "={{ $json.lotes.length > 0 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4b00e4e4-3f86-43df-bce0-4e86184443cf",
+      "name": "¿Hay lotes?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2880,
+        -1300
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 5,
+        "unit": "seconds"
+      },
+      "id": "acf08636-6496-4327-b7a0-0bd4b0d6a157",
+      "name": "Esperar 5 s (reparto)",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3120,
+        -1400
+      ],
+      "webhookId": "fc7f4186-6d61-41a1-a74c-33f9d7be0d85"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Un item por lote del reparto, para consultar el trabajo de su .apkg.\nconst lotes = $('Datos del reparto').first().json.lotes || [];\nreturn lotes.map((l) => ({ json: { codigo: l.codigo, job_id: l.job_id || '' } }));"
+      },
+      "id": "45372940-abe4-4b2b-9ec0-a14a61f0944d",
+      "name": "Un item por lote",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3360,
+        -1400
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://host.docker.internal:8000/jobs/' + encodeURIComponent($json.job_id || 'sin-trabajo') }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "483152ec-0ca2-4923-8291-94285d9df552",
+      "name": "Consultar trabajo del lote",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3600,
+        -1400
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Estado del .apkg de cada lote, en el mismo orden que los lotes. Terminal: succeeded, failed, perdido, sin_trabajo.\n// Sin respuesta del servicio no es terminal: se vuelve a preguntar.\nconst lotes = $('Datos del reparto').first().json.lotes || [];\nconst resp = $input.all();\nconst estados = lotes.map((l, i) => {\n  if (!l.job_id) return { estado: 'sin_trabajo', error: 'El lote no tiene trabajo de .apkg.', terminal: true };\n  const r = (resp[i] && resp[i].json) || {};\n  if (r.statusCode === 200 && r.body) {\n    const st = String(r.body.status || '');\n    return { estado: st, error: r.body.error || '', terminal: st === 'succeeded' || st === 'failed' };\n  }\n  if (r.statusCode === 404) return { estado: 'perdido', error: 'El servicio ya no conoce ese trabajo (¿se reinició?).', terminal: true };\n  return { estado: 'sin_respuesta', error: '', terminal: false };\n});\nconst pendientes = estados.filter((e) => !e.terminal).length;\nreturn [{ json: { terminado: pendientes === 0, pendientes, estados } }];"
+      },
+      "id": "79de6d4f-0e0c-480b-814f-d13f93f30150",
+      "name": "Resumir estados",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3840,
+        -1400
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "024fb9f8-9ee6-4fc4-b767-3eff2abaec44",
+              "leftValue": "={{ $json.terminado === true || $runIndex >= 720 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "97eebd58-4797-4704-ac46-fcc688406673",
+      "name": "¿Terminaron todos?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4080,
+        -1400
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Resumen del reparto (DF3-41, A3a y A3b): llega cuando todos los .apkg terminaron, con las lineas `enviar` para copiar.\n// Entra con `estados` (de «Resumir estados») o, si no hubo lotes, directo de «Datos del reparto» (sin `estados`).\nconst d = $('Datos del reparto').first().json;\nconst estados = $input.first().json.estados || [];\nconst esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst DIAS = ['domingo', 'lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado'];\nconst dia = DIAS[new Date(d.fecha + 'T12:00:00Z').getUTCDay()];\nconst listos = [], fallos = [];\n(d.lotes || []).forEach((l, i) => {\n  const e = estados[i] || { estado: 'sin_estado', error: '' };\n  (e.estado === 'succeeded' ? listos : fallos).push({ l, e });\n});\nconst sinLote = d.sin_lote || [];\nconst unidades = [];\nif (d.dia_habil === false) {\n  unidades.push('Reparto de ' + dia + ' ' + d.fecha + ': hoy no es día de reparto (domingo).');\n} else {\n  unidades.push('Reparto de ' + dia + ' ' + d.fecha + ': ' + listos.length + ' listos, ' + fallos.length + ' con fallo, ' + sinLote.length + ' sin lote.');\n}\nif (listos.length) {\n  unidades.push('Listos (toca la línea para copiarla):');\n  for (const { l } of listos) {\n    unidades.push('• ' + esc(l.nombre) + ' — lote ' + l.indice_en_contenido + ' de ' + l.total_lotes_contenido + ', ' + l.n_oraciones + ' oraciones'\n      + (l.cierra_contenido ? ', último de su contenido' : '') + (l.vence_el ? ', vence ' + esc(l.vence_el) : '') + (l.ya_generado ? ' (pendiente de antes)' : '')\n      + '\\n<code>enviar ' + esc(l.codigo) + ' ' + l.numero_lote + '</code>');\n  }\n}\nif (fallos.length) {\n  unidades.push('Con fallo:');\n  for (const { l, e } of fallos) {\n    const motivo = (e.estado === 'failed' || e.estado === 'perdido' || e.estado === 'sin_trabajo')\n      ? (e.error || 'sin detalle') : 'no terminó a tiempo (estado: ' + e.estado + ')';\n    unidades.push('• ' + esc(l.nombre) + ' (' + esc(l.codigo) + ') — lote ' + l.numero_lote + ': ' + esc(String(motivo).slice(0, 300))\n      + (l.job_id ? ' (trabajo ' + esc(l.job_id) + ')' : ''));\n  }\n  unidades.push('Escribe hoy para reintentar.');\n}\nif (sinLote.length) {\n  unidades.push('Sin lote:');\n  for (const s of sinLote) {\n    let porque = String(s.motivo || 'sin motivo');\n    if (s.motivo === 'periodo_vencido') porque = 'período vencido' + (s.vence_el ? ' (sin cobertura desde ' + s.vence_el + ')' : '');\n    else if (s.motivo === 'sin_contenido') porque = 'sin contenido';\n    else if (s.motivo === 'ya_tiene_el_de_hoy') porque = 'ya tiene el de hoy';\n    else if (s.motivo === 'lote_no_armable') porque = 'no se pudo armar el lote: ' + String(s.mensaje || 'sin detalle').slice(0, 300);\n    unidades.push('• ' + esc(s.codigo) + ' — ' + esc(porque));\n  }\n}\n// Telegram admite 4096 caracteres: se parte en mensajes de hasta 3500 sin cortar ninguna unidad.\nconst mensajes = [];\nlet actual = '';\nfor (const u of unidades) {\n  if (actual && (actual + '\\n' + u).length > 3500) { mensajes.push(actual); actual = u; }\n  else actual = actual ? actual + '\\n' + u : u;\n}\nif (actual) mensajes.push(actual);\nreturn mensajes.map((texto) => ({ json: { texto } }));"
+      },
+      "id": "46e3e33c-48ff-4d17-ba34-de68298ea7b1",
+      "name": "Armar resumen",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4320,
+        -1300
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Chat del operador').first().json.chat_id }}",
+        "text": "={{ $json.texto }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "8f85b6ba-6a01-4ee4-b4b7-a9b35ee6c751",
+      "name": "Avisar reparto",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        4560,
+        -1200
       ]
     },
     {
@@ -1953,7 +2521,7 @@
           "parse_mode": "HTML"
         }
       },
-      "id": "dc1d323d-6b40-47e8-a2cc-9fe5ec49869d",
+      "id": "e7aa6637-33c0-4043-bb2b-1a284de9ce64",
       "name": "Avisar al operador",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
@@ -1968,7 +2536,7 @@
       "main": [
         [
           {
-            "node": "Leer mensaje del bot",
+            "node": "Chat del operador",
             "type": "main",
             "index": 0
           }
@@ -1979,7 +2547,315 @@
       "main": [
         [
           {
+            "node": "Chat del operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cada 5 min": {
+      "main": [
+        [
+          {
+            "node": "Chat del operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat del operador": {
+      "main": [
+        [
+          {
+            "node": "¿Es el reparto?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es el reparto?": {
+      "main": [
+        [
+          {
+            "node": "Revisar servicio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
             "node": "Leer mensaje del bot",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revisar servicio": {
+      "main": [
+        [
+          {
+            "node": "¿Servicio responde?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fin silencioso del reparto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Servicio responde?": {
+      "main": [
+        [
+          {
+            "node": "Revisar base",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fin silencioso del reparto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revisar base": {
+      "main": [
+        [
+          {
+            "node": "¿Base responde?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fin silencioso del reparto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Base responde?": {
+      "main": [
+        [
+          {
+            "node": "Reclamar el día",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fin silencioso del reparto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reclamar el día": {
+      "main": [
+        [
+          {
+            "node": "¿Es la primera vez?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fin silencioso del reparto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es la primera vez?": {
+      "main": [
+        [
+          {
+            "node": "Aviso de inicio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Fin silencioso del reparto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aviso de inicio": {
+      "main": [
+        [
+          {
+            "node": "Pedir los lotes de hoy",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pedir los lotes de hoy": {
+      "main": [
+        [
+          {
+            "node": "¿Lotes pedidos?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto reparto falló",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Lotes pedidos?": {
+      "main": [
+        [
+          {
+            "node": "Datos del reparto",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto reparto falló",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto reparto falló": {
+      "main": [
+        [
+          {
+            "node": "Avisar reparto",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Datos del reparto": {
+      "main": [
+        [
+          {
+            "node": "¿Hay lotes?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Hay lotes?": {
+      "main": [
+        [
+          {
+            "node": "Esperar 5 s (reparto)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Armar resumen",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esperar 5 s (reparto)": {
+      "main": [
+        [
+          {
+            "node": "Un item por lote",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Un item por lote": {
+      "main": [
+        [
+          {
+            "node": "Consultar trabajo del lote",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Consultar trabajo del lote": {
+      "main": [
+        [
+          {
+            "node": "Resumir estados",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Resumir estados": {
+      "main": [
+        [
+          {
+            "node": "¿Terminaron todos?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Terminaron todos?": {
+      "main": [
+        [
+          {
+            "node": "Armar resumen",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Esperar 5 s (reparto)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Armar resumen": {
+      "main": [
+        [
+          {
+            "node": "Avisar reparto",
             "type": "main",
             "index": 0
           }
