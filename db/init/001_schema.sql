@@ -111,3 +111,10 @@ INSERT INTO mensajes (clave, texto) VALUES
      'Tarjetas de Anki hoy'),
     ('correo_cuerpo',
      'Hola {nombre}. Adjunto tu paquete de tarjetas Anki de hoy: ábrelo con Anki para importarlo. Que lo disfrutes.');
+
+-- 8. repartos (DF3-40): un renglon por dia en que el reparto diario ya empezo. n8n lo reclama con
+--    POST /reparto/iniciar: el primero que inserta la fecha del dia hace el reparto; los demas no.
+CREATE TABLE repartos (
+    fecha        date PRIMARY KEY,                       -- el dia en la hora del negocio (America/Santo_Domingo)
+    iniciado_en  timestamptz NOT NULL DEFAULT now()
+);

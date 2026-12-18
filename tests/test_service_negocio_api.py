@@ -683,3 +683,73 @@ def test_el_envio_usa_el_correo_y_el_nombre_del_cliente_pedido_no_los_de_otro(ap
     cliente(conn, "luis", cedula="002-1234567-9", email="segundo@example.com")  # el mas nuevo
     r = envio(api).json()
     assert (r["email"], r["nombre"], r["codigo"]) == ("primero@example.com", "Cliente cristofer", "cristofer")
+
+
+# ------------------------------------------------------------------ POST /reparto/iniciar (DF3-40)
+SABADO = date(2026, 12, 19)
+
+
+def iniciar(api, headers=HEADERS):
+    return api.post("/reparto/iniciar", headers=headers)
+
+
+def test_iniciar_el_reparto_pide_la_api_key(api, es_miercoles):
+    assert iniciar(api, headers={}).status_code == 401
+    assert iniciar(api, headers={"X-API-Key": "otra"}).status_code == 401
+
+
+def test_solo_la_primera_llamada_del_dia_recibe_primera_vez(api, conn, es_miercoles):  # noqa: F811
+    r = iniciar(api)
+    assert r.status_code == 200
+    assert r.json() == {"fecha": "2026-12-16", "dia_habil": True, "primera_vez": True}
+    for _ in range(2):
+        assert iniciar(api).json() == {"fecha": "2026-12-16", "dia_habil": True, "primera_vez": False}
+    assert conn.execute("SELECT count(*) AS n FROM repartos").fetchone()["n"] == 1
+
+
+def test_al_dia_siguiente_vuelve_a_ser_primera_vez(api, es_miercoles):
+    assert iniciar(api).json()["primera_vez"] is True
+    es_miercoles["hoy"] = date(2026, 12, 17)
+    assert iniciar(api).json() == {"fecha": "2026-12-17", "dia_habil": True, "primera_vez": True}
+    assert iniciar(api).json()["primera_vez"] is False
+
+
+def test_el_sabado_es_dia_habil(api, es_miercoles):
+    es_miercoles["hoy"] = SABADO
+    assert iniciar(api).json() == {"fecha": "2026-12-19", "dia_habil": True, "primera_vez": True}
+
+
+def test_el_domingo_no_es_habil_y_no_anota_nada(api, conn, es_miercoles):  # noqa: F811
+    es_miercoles["hoy"] = DOMINGO
+    for _ in range(2):
+        r = iniciar(api)
+        assert r.status_code == 200
+        assert r.json() == {"fecha": "2026-12-20", "dia_habil": False, "primera_vez": False}
+    assert conn.execute("SELECT count(*) AS n FROM repartos").fetchone()["n"] == 0
+
+
+def test_iniciar_solo_anota_el_dia_no_genera_lotes(api, conn, es_miercoles):  # noqa: F811
+    cliente_n(conn, 1, total=25)
+    assert iniciar(api).json()["primera_vez"] is True
+    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 0
+    assert trabajos(api) == [] and cola(api) == []
+
+
+def test_el_reparto_se_puede_pedir_despues_de_reclamar_el_dia(api, conn, es_miercoles):  # noqa: F811
+    """Reclamar el dia no impide el reparto (ni `hoy` a mano): POST /lotes/hoy sigue funcionando."""
+    cliente_n(conn, 1, total=25)
+    assert iniciar(api).json()["primera_vez"] is True
+    r = reparto(api)
+    assert r.status_code == 200 and [l["codigo"] for l in r.json()["lotes"]] == ["cli1"]
+
+
+def test_iniciar_con_la_base_caida_es_503_sin_detalles(make_client, es_miercoles):
+    cliente_http = make_client(conexion_que_falla(psycopg.OperationalError("clave-secreta 127.0.0.1")))
+    r = iniciar(cliente_http)
+    assert r.status_code == 503 and r.json()["detail"] == "La base de datos no responde."
+    assert "clave-secreta" not in r.text and "127.0.0.1" not in r.text
+
+
+def test_iniciar_sin_configuracion_es_503_con_el_mensaje_de_configuracion(make_client, es_miercoles):
+    r = iniciar(make_client(conexion_que_falla(ConfigError("Falta POSTGRES_PASSWORD en .env."))))
+    assert r.status_code == 503 and r.json()["detail"] == "Falta POSTGRES_PASSWORD en .env."

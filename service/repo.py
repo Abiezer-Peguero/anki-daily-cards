@@ -173,6 +173,16 @@ def hoy(conn: psycopg.Connection[Any]) -> date:
     return _hoy(conn)
 
 
+def marcar_reparto(conn: psycopg.Connection[Any], dia: date) -> bool:
+    """Anota que el reparto de ese dia ya empezo (DF3-40). Devuelve True SOLO la primera vez que se anota ese dia:
+    quien recibe True es quien debe hacer el reparto. Es atomico: si dos llamadas llegan a la vez, la segunda espera a
+    que la primera confirme y recibe False, asi que nunca reciben True las dos."""
+    fila = conn.execute(
+        "INSERT INTO repartos (fecha) VALUES (%s) ON CONFLICT (fecha) DO NOTHING RETURNING fecha", (dia,)
+    ).fetchone()
+    return fila is not None
+
+
 def activos_con_codigo(conn: psycopg.Connection[Any]) -> list[tuple[int, str]]:
     """(id, codigo) de los clientes 'activos', por orden de registro: para informar el reparto diario (DF3-37)."""
     filas = conn.execute("SELECT id, codigo FROM clientes WHERE estado = 'activo' ORDER BY id").fetchall()

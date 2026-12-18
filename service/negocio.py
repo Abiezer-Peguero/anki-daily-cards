@@ -7,6 +7,8 @@
     POST /lotes/hoy                el reparto diario (DF3-37): para cada cliente activo genera el lote del dia (o
                                    devuelve el que sigue sin enviar) con su .apkg en la cola. De lunes a sabado; el
                                    domingo no genera nada. A quien ya tiene el lote de hoy no le genera otro.
+    POST /reparto/iniciar          reclama el reparto del dia (DF3-40): solo la primera llamada de un dia habil recibe
+                                   `primera_vez: true` y esa hace el reparto. No genera lotes: solo anota el dia.
     POST /clientes/{codigo}/lotes/{numero_lote}/enviado
                                    marca ese lote como enviado (lo que hace `enviar <codigo> <lote>` al terminar).
                                    404 si no existe el cliente o el lote; 409 si ya se envio o si el periodo de
@@ -190,6 +192,18 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
                 else:
                     lotes.append({**_lote_a_json(lote), "vence_el": vence_el})
         return {"fecha": dia.isoformat(), "dia_habil": True, "lotes": lotes, "sin_lote": sin_lote}
+
+    @router.post("/reparto/iniciar")
+    def iniciar_reparto() -> dict[str, Any]:
+        """Reclama el reparto del dia (DF3-40) para n8n. Responde `fecha` (hora del negocio), `dia_habil` y
+        `primera_vez`: solo la PRIMERA llamada de un dia habil recibe `primera_vez: true`; esa llamada es la que hace
+        el reparto (POST /lotes/hoy). El domingo `dia_habil` es false y no se anota nada. Esta llamada solo anota el
+        dia: no genera lotes. Si el reparto falla despues de reclamarlo, se rehace a mano con el comando `hoy`."""
+        with _base_o_503(), connect() as conn:
+            dia = repo.hoy(conn)
+            habil = dia.weekday() != DOMINGO
+            primera_vez = habil and repo.marcar_reparto(conn, dia)
+        return {"fecha": dia.isoformat(), "dia_habil": habil, "primera_vez": primera_vez}
 
     @router.post("/clientes/{codigo}/lotes/{numero_lote}/enviado")
     def lote_enviado(codigo: CodigoCliente, numero_lote: NumeroLote) -> dict[str, Any]:

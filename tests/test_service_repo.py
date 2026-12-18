@@ -751,3 +751,53 @@ def test_activos_con_codigo_lista_id_y_codigo_de_los_activos_en_orden(conn):
 def test_hoy_es_el_dia_de_la_hora_del_negocio(conn):
     esperado = conn.execute("SELECT (now() AT TIME ZONE 'America/Santo_Domingo')::date AS d").fetchone()["d"]
     assert repo.hoy(conn) == esperado
+
+
+# ------------------------------------------------------------------ repartos (DF3-40)
+def test_marcar_reparto_es_true_solo_la_primera_vez_del_dia(conn):
+    dia = date(2026, 12, 16)
+    assert repo.marcar_reparto(conn, dia) is True
+    assert repo.marcar_reparto(conn, dia) is False
+    assert repo.marcar_reparto(conn, dia) is False
+    assert conn.execute("SELECT count(*) AS n FROM repartos WHERE fecha = %s", (dia,)).fetchone()["n"] == 1
+
+
+def test_cada_dia_se_reclama_por_separado(conn):
+    dia = date(2026, 12, 16)
+    assert repo.marcar_reparto(conn, dia) is True
+    assert repo.marcar_reparto(conn, dia + timedelta(days=1)) is True
+    assert repo.marcar_reparto(conn, dia) is False
+    assert conn.execute("SELECT count(*) AS n FROM repartos").fetchone()["n"] == 2
+
+
+def test_dos_llamadas_a_la_vez_solo_una_recibe_true(test_db):
+    """Dos conexiones reales: la segunda espera a que la primera confirme y entonces recibe False."""
+    import threading
+
+    kw = db.connection_kwargs(test_db)
+    dia = date(2031, 3, 3)
+    a = psycopg.connect(**kw, row_factory=dict_row)
+    b = psycopg.connect(**kw, row_factory=dict_row)
+    resultado: dict[str, bool] = {}
+
+    def segunda():
+        resultado["b"] = repo.marcar_reparto(b, dia)
+        b.commit()
+
+    try:
+        assert repo.marcar_reparto(a, dia) is True  # todavia sin confirmar
+        hilo = threading.Thread(target=segunda)
+        hilo.start()
+        hilo.join(timeout=0.5)
+        assert hilo.is_alive()  # la segunda espera: no puede decidir hasta que la primera confirme
+        a.commit()
+        hilo.join(timeout=5)
+        assert not hilo.is_alive()
+        assert resultado == {"b": False}
+    finally:
+        a.rollback()
+        b.rollback()
+        a.close()
+        b.close()
+        with psycopg.connect(**kw, autocommit=True) as limpia:
+            limpia.execute("DELETE FROM repartos WHERE fecha = %s", (dia,))
