@@ -413,7 +413,10 @@ def test_el_contenido_de_clase_nunca_se_completa_para_todos(conn):
 
 # ------------------------------------------------------------------ mensajes fijos (DF3-11, DF3-18)
 def test_mensajes_fijos_reemplazan_el_nombre(conn):
-    assert "Ana" in repo.mensaje(conn, "ultimo_lote", "Ana") and "{nombre}" not in repo.mensaje(conn, "ultimo_lote", "Ana")
+    assert "Ana" in repo.mensaje(conn, "correo_cuerpo", "Ana") and "{nombre}" not in repo.mensaje(conn, "correo_cuerpo", "Ana")
+    # DF3-42: el aviso de ultimo lote va como segundo parrafo del correo (que ya saluda): sin saludo propio y solo pide un enlace
+    ultimo = repo.mensaje(conn, "ultimo_lote", "Ana")
+    assert "{nombre}" not in ultimo and not ultimo.startswith("Hola") and "audio" not in ultimo.lower() and "enlace" in ultimo
     assert repo.mensaje(conn, "contenido_en_cola", "Luis").startswith("Hola Luis.")
     with pytest.raises(LookupError):
         repo.mensaje(conn, "no_existe", "Ana")
