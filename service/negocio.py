@@ -245,7 +245,8 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
     def envio_del_lote(codigo: CodigoCliente, numero_lote: NumeroLote, request: Request) -> dict[str, Any]:
         """Datos del correo de un lote (DF3-38), sin cambiar nada: `email`, `nombre`, `asunto`, `texto`,
         `nombre_archivo` y `job_id` (el .apkg se baja de GET /jobs/{job_id}/result). n8n manda el correo y SOLO si
-        salio llama a POST .../enviado. 404: no existe el cliente o el lote. 409 con `detail.motivo`:
+        salio llama a POST .../enviado. `soporte` es el correo de soporte (DF3-52, o null): ya va en la ultima linea del
+        `texto` y n8n lo usa de Reply-To. 404: no existe el cliente o el lote. 409 con `detail.motivo`:
         `lote_ya_enviado`, `periodo_vencido` (con `vence_el`) o `apkg_no_listo` (con `estado`)."""
         try:
             with _base_o_503(), connect() as conn:
@@ -272,14 +273,15 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             "codigo": lote.codigo, "nombre": lote.nombre, "email": datos.email, "numero_lote": lote.numero_lote,
             "asunto": datos.asunto, "texto": datos.texto, "job_id": lote.job_id,
             "nombre_archivo": f"{lote.codigo}_lote{lote.numero_lote}.apkg", "cierra_contenido": lote.cierra_contenido,
-            "vence_el": vence.isoformat() if vence is not None else None,
+            "vence_el": vence.isoformat() if vence is not None else None, "soporte": datos.soporte,
         }
 
     @router.get("/avisos/vencimiento")
     def avisos_de_vencimiento() -> dict[str, Any]:
         """Avisos de vencimiento que toca mandar hoy (DF3-49), sin cambiar nada: cada uno trae `codigo`, `nombre`, `email`,
         `tipo` (`prueba` o `pago`), `vence_el` (primer dia sin cobertura), `cubierto_hasta`, `asunto` y `texto` ya con
-        el nombre, la fecha y los datos de pago. n8n manda el correo y SOLO si salio llama a POST .../enviado."""
+        el nombre, la fecha y los datos de pago, mas `soporte` (DF3-52: correo de soporte o null; ya va al final del texto y
+        n8n lo usa de Reply-To). n8n manda el correo y SOLO si salio llama a POST .../enviado."""
         with _base_o_503(), connect() as conn:
             dia = repo.hoy(conn)
             avisos = repo.avisos_de_vencimiento(conn, dia)

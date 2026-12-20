@@ -945,3 +945,26 @@ def test_un_nombre_con_llaves_no_se_vuelve_a_interpretar(conn):
     texto = repo.mensaje(conn, "aviso_pago_cuerpo", "{datos_de_pago}{fecha}", "1 de enero de 2027")
     assert texto.startswith("Hola {datos_de_pago}{fecha}. Tu plan")
     assert texto.count("Escríbenos para recibir los datos de pago.") == 1
+
+
+# ------------------------------------------------------------------ correo de soporte (DF3-52)
+def test_sin_correo_de_soporte_el_aviso_sale_como_siempre(conn):
+    cliente(conn, "luis", prueba=FIN_PRUEBA)
+    assert repo.correo_soporte(conn) is None
+    (aviso,) = repo.avisos_de_vencimiento(conn, date(2026, 12, 24))
+    assert aviso.soporte is None and "escríbenos" not in aviso.texto
+
+
+def test_el_correo_de_soporte_va_como_ultimo_parrafo_y_sin_espacios_de_mas(conn):
+    cliente(conn, "luis", prueba=FIN_PRUEBA)
+    conn.execute("INSERT INTO mensajes (clave, texto) VALUES ('correo_soporte', E'  ayuda@example.com \\n')")
+    assert repo.correo_soporte(conn) == "ayuda@example.com"
+    (aviso,) = repo.avisos_de_vencimiento(conn, date(2026, 12, 24))
+    assert aviso.soporte == "ayuda@example.com"
+    assert aviso.texto.endswith("\n\nSi tienes algún problema o duda, escríbenos a ayuda@example.com.")
+
+
+def test_el_pie_de_soporte_no_reinterpreta_llaves_ni_cambia_el_texto_sin_soporte(conn):
+    assert repo.con_pie_de_soporte(conn, "Hola.", None) == "Hola."
+    assert repo.con_pie_de_soporte(conn, "Hola.", "a@b.co").endswith("escríbenos a a@b.co.")
+    assert repo.con_pie_de_soporte(conn, "Hola.", "{nombre}@b.co").endswith("escríbenos a {nombre}@b.co.")

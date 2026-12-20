@@ -120,7 +120,9 @@ INSERT INTO mensajes (clave, texto) VALUES
     ('aviso_pago_asunto',
      'Vencimiento de tu plan Anki'),
     ('aviso_pago_cuerpo',
-     'Hola {nombre}. Tu plan de tarjetas Anki cubre hasta el {fecha}. Para seguir recibiéndolas sin interrupción, renueva tu pago antes de esa fecha. {datos_de_pago}');
+     'Hola {nombre}. Tu plan de tarjetas Anki cubre hasta el {fecha}. Para seguir recibiéndolas sin interrupción, renueva tu pago antes de esa fecha. {datos_de_pago}'),
+    ('soporte_pie',
+     'Si tienes algún problema o duda, escríbenos a {soporte}.');
 
 -- 8. repartos (DF3-40): un renglon por dia en que el reparto diario ya empezo. n8n lo reclama con
 --    POST /reparto/iniciar: el primero que inserta la fecha del dia hace el reparto; los demas no.

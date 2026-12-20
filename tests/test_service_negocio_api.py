@@ -583,6 +583,7 @@ def test_el_envio_da_a_n8n_lo_que_necesita_para_mandar_el_correo(api, conn):  # 
                  "Que lo disfrutes.",
         "job_id": job_id, "nombre_archivo": "cristofer_lote1.apkg", "cierra_contenido": False,
         "vence_el": (date.today() + timedelta(days=31)).isoformat(),  # noqa: DTZ011
+        "soporte": None,
     }
 
 
@@ -789,7 +790,8 @@ def test_los_avisos_traen_lo_que_n8n_necesita_para_mandar_el_correo(api, conn, e
     r = avisos(api)
     assert r.status_code == 200 and r.json()["fecha"] == "2026-12-24"
     (a,) = r.json()["avisos"]
-    assert set(a) == {"codigo", "nombre", "email", "tipo", "vence_el", "cubierto_hasta", "asunto", "texto"}
+    assert set(a) == {"codigo", "nombre", "email", "tipo", "vence_el", "cubierto_hasta", "asunto", "texto", "soporte"}
+    assert a["soporte"] is None
     assert (a["codigo"], a["email"], a["tipo"]) == ("cristofer", "luis@example.com", "prueba")
     assert (a["vence_el"], a["cubierto_hasta"]) == ("2026-12-26", "2026-12-25")
     assert a["asunto"] == "Vencimiento de capa gratuita Anki" and "25 de diciembre de 2026" in a["texto"]
@@ -837,3 +839,30 @@ def test_los_avisos_con_la_base_caida_son_503_sin_detalles(make_client):
               cliente_http.post("/clientes/x/avisos/vencimiento/enviado", headers=HEADERS, json={"vence_el": "2026-12-26"})):
         assert r.status_code == 503 and r.json()["detail"] == "La base de datos no responde."
         assert "clave-secreta" not in r.text and "127.0.0.1" not in r.text
+
+
+# ------------------------------------------------------------------ correo de soporte (DF3-52)
+PIE_SOPORTE = "Si tienes algún problema o duda, escríbenos a ayuda@example.com."
+
+
+def test_el_envio_lleva_el_correo_de_soporte_al_final_y_para_el_reply_to(api, conn):  # noqa: F811
+    lote_listo(api, conn)
+    conn.execute("INSERT INTO mensajes (clave, texto) VALUES ('correo_soporte', ' ayuda@example.com ')")
+    r = envio(api).json()
+    assert r["soporte"] == "ayuda@example.com"
+    assert r["texto"].endswith("Que lo disfrutes.\n\n" + PIE_SOPORTE)
+
+
+def test_el_ultimo_lote_lleva_el_pie_de_soporte_despues_del_aviso_de_ultimo_lote(api, conn):  # noqa: F811
+    lote_listo(api, conn, total=8)
+    conn.execute("INSERT INTO mensajes (clave, texto) VALUES ('correo_soporte', 'ayuda@example.com')")
+    texto = envio(api).json()["texto"]
+    assert texto.endswith(repo.mensaje(conn, "ultimo_lote", "Cliente cristofer") + "\n\n" + PIE_SOPORTE)
+    assert texto.count("ayuda@example.com") == 1
+
+
+def test_los_avisos_llevan_el_correo_de_soporte_al_final(api, conn, en_ventana):  # noqa: F811
+    cliente(conn, prueba=FIN_PRUEBA_AVISO)
+    conn.execute("INSERT INTO mensajes (clave, texto) VALUES ('correo_soporte', 'ayuda@example.com')")
+    (a,) = avisos(api).json()["avisos"]
+    assert a["soporte"] == "ayuda@example.com" and a["texto"].endswith("\n\n" + PIE_SOPORTE)

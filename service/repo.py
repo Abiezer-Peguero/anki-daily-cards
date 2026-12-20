@@ -361,6 +361,7 @@ class Envio:
     email: str
     asunto: str
     texto: str
+    soporte: str | None = None  # correo de soporte (DF3-52): ya va en la ultima linea del texto y es el Reply-To; None si no hay
 
 
 def preparar_envio(conn: psycopg.Connection[Any], codigo: str, numero_lote: int, hoy: date | None = None) -> Envio:
@@ -373,7 +374,8 @@ def preparar_envio(conn: psycopg.Connection[Any], codigo: str, numero_lote: int,
     texto = mensaje(conn, "correo_cuerpo", lote.nombre)
     if lote.cierra_contenido:
         texto += "\n\n" + mensaje(conn, "ultimo_lote", lote.nombre)
-    return Envio(lote, email, mensaje(conn, "correo_asunto", lote.nombre), texto)
+    soporte = correo_soporte(conn)
+    return Envio(lote, email, mensaje(conn, "correo_asunto", lote.nombre), con_pie_de_soporte(conn, texto, soporte), soporte)
 
 
 def armar_txt(conn: psycopg.Connection[Any], entrega_id: int) -> str:
@@ -432,6 +434,21 @@ def mensaje(conn: psycopg.Connection[Any], clave: str, nombre: str, fecha: str |
     return _MARCADOR.sub(valor, texto)
 
 
+def correo_soporte(conn: psycopg.Connection[Any]) -> str | None:
+    """El correo de soporte (DF3-52): el texto de la clave `correo_soporte` de `mensajes`, o None si no se cargo. Sin esa
+    clave los correos salen como siempre, sin pie y sin Reply-To (no se inventa ninguna direccion)."""
+    fila = conn.execute("SELECT texto FROM mensajes WHERE clave = 'correo_soporte'").fetchone()
+    return fila["texto"].strip() if fila is not None else None
+
+
+def con_pie_de_soporte(conn: psycopg.Connection[Any], texto: str, soporte: str | None) -> str:
+    """Agrega al final del correo la linea de soporte (clave `soporte_pie`, con {soporte}) como ultimo parrafo. Sin
+    correo de soporte devuelve el texto igual. El pie lo pone el servicio, asi ningun correo puede salir sin el."""
+    if soporte is None:
+        return texto
+    return texto + "\n\n" + _texto_fijo(conn, "soporte_pie").replace("{soporte}", soporte)
+
+
 # ------------------------------------------------------------------ aviso de vencimiento (DF3-49, DF3-50)
 DIAS_AVISO = 3  # el aviso sale desde 3 dias antes del primer dia sin cobertura hasta el dia anterior a ese
 TIPO_AVISO_PRUEBA = "prueba"  # el cliente todavia no tiene ningun pago que cuente: su periodo es la prueba gratuita
@@ -450,6 +467,7 @@ class Aviso:
     cubierto_hasta: date  # ultimo dia con cobertura
     asunto: str
     texto: str
+    soporte: str | None = None  # igual que en Envio (DF3-52)
 
 
 def avisos_de_vencimiento(conn: psycopg.Connection[Any], hoy: date | None = None) -> list[Aviso]:
@@ -461,6 +479,7 @@ def avisos_de_vencimiento(conn: psycopg.Connection[Any], hoy: date | None = None
     cuente, y del periodo pagado si ya lo tiene (cada uno con su asunto y texto en `mensajes`).
     """
     dia = hoy or _hoy(conn)
+    soporte = correo_soporte(conn)
     avisos = []
     for cid in clientes_activos(conn):
         periodo = _periodo_a_avisar(conn, cid, dia)
@@ -474,7 +493,8 @@ def avisos_de_vencimiento(conn: psycopg.Connection[Any], hoy: date | None = None
             codigo=cli["codigo"], nombre=cli["nombre"], email=cli["email"], tipo=tipo, vence_el=vence,
             cubierto_hasta=ultimo_dia,
             asunto=mensaje(conn, f"aviso_{tipo}_asunto", cli["nombre"], fecha_larga(ultimo_dia)),
-            texto=mensaje(conn, f"aviso_{tipo}_cuerpo", cli["nombre"], fecha_larga(ultimo_dia)),
+            texto=con_pie_de_soporte(conn, mensaje(conn, f"aviso_{tipo}_cuerpo", cli["nombre"], fecha_larga(ultimo_dia)), soporte),
+            soporte=soporte,
         ))
     return avisos
 

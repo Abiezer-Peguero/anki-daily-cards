@@ -30,3 +30,6 @@ Claude outputs/
 
 # Archivos movidos para borrar a mano (EasyOCR quitado del negocio)
 _to_delete/
+
+# Datos locales (cuentas bancarias, etc.): nunca se suben
+db/local/
