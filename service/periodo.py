@@ -47,3 +47,11 @@ def calcular_vencimiento(prueba_hasta: date | None, pagos: Iterable[tuple[date, 
 def esta_cubierto(vence: date | None, hoy: date) -> bool:
     """True si `hoy` cae antes del primer dia sin cobertura."""
     return vence is not None and hoy < vence
+
+
+_MESES = ("enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre")
+
+
+def fecha_larga(dia: date) -> str:
+    """La fecha como se escribe en un correo al cliente: 26 de diciembre de 2026 (sin depender del idioma del sistema)."""
+    return f"{dia.day} de {_MESES[dia.month - 1]} de {dia.year}"

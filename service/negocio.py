@@ -17,6 +17,12 @@
                                    solo lectura (DF3-38): lo que n8n necesita para mandar el correo de ese lote
                                    (email, asunto, texto, job_id del .apkg). Mismos 404 y 409 que `enviado`, y 409
                                    `apkg_no_listo` si el .apkg todavia no esta terminado.
+    GET  /avisos/vencimiento       solo lectura (DF3-49): los avisos de vencimiento que toca mandar hoy (clientes activos
+                                   a 3 dias o menos del fin de su periodo, prueba gratis o pagado, que aun no lo recibieron).
+    POST /clientes/{codigo}/avisos/vencimiento/enviado
+                                   registra que ese aviso ya se mando (n8n lo llama SOLO si el correo salio). Cuerpo:
+                                   {"vence_el": "AAAA-MM-DD"}, el `vence_el` del aviso. 404 si no existe el cliente; 409
+                                   `aviso_ya_enviado` o `aviso_no_vigente`.
 """
 from __future__ import annotations
 
@@ -29,6 +35,7 @@ from typing import Annotated, Any
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from pydantic import BaseModel
 
 from service import pipeline, repo
 from service.jobs import QUEUED, RUNNING, SUCCEEDED, JobStore
@@ -41,6 +48,12 @@ CodigoCliente = Annotated[
     str, Path(pattern=r"^[A-Za-z0-9_-]{1,64}$", description="Codigo del cliente (sin importar mayusculas)")
 ]
 NumeroLote = Annotated[int, Path(ge=1, le=100_000, description="Numero de lote del cliente (el de `enviar <codigo> <lote>`)")]
+
+
+class AvisoEnviado(BaseModel):
+    """Cuerpo de POST .../avisos/vencimiento/enviado: el `vence_el` del aviso que se mando."""
+
+    vence_el: date
 
 
 @contextmanager
@@ -261,5 +274,36 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             "nombre_archivo": f"{lote.codigo}_lote{lote.numero_lote}.apkg", "cierra_contenido": lote.cierra_contenido,
             "vence_el": vence.isoformat() if vence is not None else None,
         }
+
+    @router.get("/avisos/vencimiento")
+    def avisos_de_vencimiento() -> dict[str, Any]:
+        """Avisos de vencimiento que toca mandar hoy (DF3-49), sin cambiar nada: cada uno trae `codigo`, `nombre`, `email`,
+        `tipo` (`prueba` o `pago`), `vence_el` (primer dia sin cobertura), `cubierto_hasta`, `asunto` y `texto` ya con
+        el nombre, la fecha y los datos de pago. n8n manda el correo y SOLO si salio llama a POST .../enviado."""
+        with _base_o_503(), connect() as conn:
+            dia = repo.hoy(conn)
+            avisos = repo.avisos_de_vencimiento(conn, dia)
+        return {
+            "fecha": dia.isoformat(),
+            "avisos": [
+                {**dataclasses.asdict(a), "vence_el": a.vence_el.isoformat(), "cubierto_hasta": a.cubierto_hasta.isoformat()}
+                for a in avisos
+            ],
+        }
+
+    @router.post("/clientes/{codigo}/avisos/vencimiento/enviado")
+    def aviso_enviado(codigo: CodigoCliente, cuerpo: AvisoEnviado) -> dict[str, Any]:
+        """Registra que el aviso de vencimiento de ese periodo ya se mando (DF3-49). 404: no existe el cliente. 409 con
+        `detail.motivo`: `aviso_ya_enviado` o `aviso_no_vigente` (no cambia nada)."""
+        try:
+            with _base_o_503(), connect() as conn:
+                tipo = repo.marcar_aviso(conn, codigo, cuerpo.vence_el, repo.hoy(conn))
+        except repo.ClienteNoExiste as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except repo.AvisoYaEnviado as exc:
+            raise HTTPException(status_code=409, detail={"motivo": "aviso_ya_enviado", "mensaje": str(exc)}) from exc
+        except repo.AvisoNoVigente as exc:
+            raise HTTPException(status_code=409, detail={"motivo": "aviso_no_vigente", "mensaje": str(exc)}) from exc
+        return {"codigo": codigo.strip().lower(), "tipo": tipo, "vence_el": cuerpo.vence_el.isoformat()}
 
     return router

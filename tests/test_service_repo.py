@@ -806,3 +806,142 @@ def test_dos_llamadas_a_la_vez_solo_una_recibe_true(test_db):
         b.close()
         with psycopg.connect(**kw, autocommit=True) as limpia:
             limpia.execute("DELETE FROM repartos WHERE fecha = %s", (dia,))
+
+
+# ------------------------------------------------------------------ aviso de vencimiento (DF3-49, DF3-50, P38)
+FIN_PRUEBA = date(2026, 12, 25)  # ultimo dia de la prueba: `vence_el` es el 26 y el aviso sale del 23 al 25
+
+
+def test_el_aviso_sale_en_la_ventana_de_3_dias_y_solo_en_ella(conn):
+    cliente(conn, prueba=FIN_PRUEBA)
+    dias = {date(2026, 12, 22): 0, date(2026, 12, 23): 1, date(2026, 12, 24): 1, date(2026, 12, 25): 1, date(2026, 12, 26): 0}
+    assert {d: len(repo.avisos_de_vencimiento(conn, d)) for d in dias} == dias
+
+
+def test_el_aviso_de_la_prueba_trae_asunto_texto_fecha_y_datos_de_pago(conn):
+    cliente(conn, "luis", prueba=FIN_PRUEBA, email="luis@example.com")
+    (aviso,) = repo.avisos_de_vencimiento(conn, date(2026, 12, 23))
+    assert (aviso.codigo, aviso.email, aviso.tipo) == ("luis", "luis@example.com", "prueba")
+    assert (aviso.vence_el, aviso.cubierto_hasta) == (date(2026, 12, 26), FIN_PRUEBA)
+    assert aviso.asunto == "Vencimiento de capa gratuita Anki"
+    assert aviso.texto.startswith("Hola Cliente luis. Tu prueba gratuita de tarjetas Anki cubre hasta el 25 de diciembre de 2026.")
+    assert aviso.texto.endswith("Escríbenos para recibir los datos de pago.")
+    assert "{" not in aviso.texto and "}" not in aviso.texto
+
+
+def test_el_aviso_de_un_periodo_pagado_es_otro_asunto_y_otro_texto(conn):
+    cid = cliente(conn, "ana", prueba=None)
+    pago(conn, cid, "2026-12-01 10:00-04")  # vence el 1 ene: cubierto hasta el 31 dic
+    assert repo.avisos_de_vencimiento(conn, date(2026, 12, 28)) == []
+    (aviso,) = repo.avisos_de_vencimiento(conn, date(2026, 12, 29))
+    assert aviso.tipo == "pago" and aviso.vence_el == date(2027, 1, 1) and aviso.cubierto_hasta == date(2026, 12, 31)
+    assert aviso.asunto == "Vencimiento de tu plan Anki"
+    assert aviso.texto.startswith("Hola Cliente ana. Tu plan de tarjetas Anki cubre hasta el 31 de diciembre de 2026.")
+    assert "prueba gratuita" not in aviso.texto
+
+
+def test_un_pago_que_no_llega_al_precio_no_cambia_el_tipo_del_aviso(conn):
+    cid = cliente(conn, prueba=FIN_PRUEBA)
+    pago(conn, cid, "2026-12-10 10:00-04", monto=400)  # no cuenta (DF3-34)
+    (aviso,) = repo.avisos_de_vencimiento(conn, date(2026, 12, 24))
+    assert aviso.tipo == "prueba" and aviso.vence_el == date(2026, 12, 26)
+
+
+def test_si_ya_pago_antes_el_periodo_nuevo_empieza_donde_acaba_el_vigente_y_no_toca_avisar(conn):
+    cid = cliente(conn, prueba=FIN_PRUEBA)
+    pago(conn, cid, "2026-12-20 10:00-04")  # vence max(26 dic, 20 dic) + 1 mes = 26 ene
+    assert repo.vence_el(conn, cid) == date(2027, 1, 26)
+    assert repo.avisos_de_vencimiento(conn, date(2026, 12, 24)) == []
+    (aviso,) = repo.avisos_de_vencimiento(conn, date(2027, 1, 24))
+    assert aviso.tipo == "pago" and aviso.vence_el == date(2027, 1, 26)
+
+
+def test_solo_se_avisa_a_clientes_activos_con_cobertura(conn):
+    cliente(conn, "a", prueba=FIN_PRUEBA, cedula="001-0000000-1", estado="inactivo")
+    cliente(conn, "b", prueba=None, cedula="001-0000000-2")  # sin prueba ni pagos: no hay periodo que avisar
+    cliente(conn, "c", prueba=FIN_PRUEBA, cedula="001-0000000-3", estado="cancelado")
+    assert repo.avisos_de_vencimiento(conn, date(2026, 12, 24)) == []
+
+
+def test_varios_clientes_salen_por_orden_de_registro(conn):
+    cliente(conn, "primero", prueba=FIN_PRUEBA, cedula="001-0000000-1")
+    cliente(conn, "segundo", prueba=date(2026, 12, 24), cedula="001-0000000-2")
+    cliente(conn, "tercero", prueba=date(2026, 12, 31), cedula="001-0000000-3")  # su ventana empieza el 29
+    assert [a.codigo for a in repo.avisos_de_vencimiento(conn, date(2026, 12, 24))] == ["primero", "segundo"]
+
+
+def test_pedir_los_avisos_no_registra_nada(conn):
+    cliente(conn, prueba=FIN_PRUEBA)
+    for _ in range(2):
+        assert len(repo.avisos_de_vencimiento(conn, date(2026, 12, 24))) == 1
+    assert conn.execute("SELECT count(*) AS n FROM avisos").fetchone()["n"] == 0
+
+
+def test_marcar_el_aviso_lo_saca_de_la_lista_y_no_se_puede_marcar_dos_veces(conn):
+    cliente(conn, "luis", prueba=FIN_PRUEBA)
+    dia = date(2026, 12, 24)
+    assert repo.marcar_aviso(conn, "LUIS", date(2026, 12, 26), dia) == "prueba"
+    assert repo.avisos_de_vencimiento(conn, dia) == []
+    assert repo.avisos_de_vencimiento(conn, date(2026, 12, 25)) == []  # tampoco al dia siguiente, dentro del mismo periodo
+    with pytest.raises(repo.AvisoYaEnviado):
+        repo.marcar_aviso(conn, "luis", date(2026, 12, 26), dia)
+    fila = conn.execute("SELECT tipo, vence_el FROM avisos").fetchall()
+    assert [(f["tipo"], f["vence_el"]) for f in fila] == [("prueba", date(2026, 12, 26))]
+
+
+def test_marcar_el_aviso_con_otro_periodo_o_fuera_de_la_ventana_no_cambia_nada(conn):
+    cliente(conn, "luis", prueba=FIN_PRUEBA)
+    with pytest.raises(repo.AvisoNoVigente):
+        repo.marcar_aviso(conn, "luis", date(2027, 1, 26), date(2026, 12, 24))  # no es el vence_el del cliente
+    with pytest.raises(repo.AvisoNoVigente):
+        repo.marcar_aviso(conn, "luis", date(2026, 12, 26), date(2026, 12, 20))  # todavia falta mucho
+    with pytest.raises(repo.AvisoNoVigente):
+        repo.marcar_aviso(conn, "luis", date(2026, 12, 26), date(2026, 12, 26))  # ya vencio
+    assert conn.execute("SELECT count(*) AS n FROM avisos").fetchone()["n"] == 0
+
+
+def test_marcar_el_aviso_de_un_cliente_inactivo_o_inexistente(conn):
+    cliente(conn, "luis", prueba=FIN_PRUEBA, estado="inactivo")
+    with pytest.raises(repo.AvisoNoVigente):
+        repo.marcar_aviso(conn, "luis", date(2026, 12, 26), date(2026, 12, 24))
+    with pytest.raises(repo.ClienteNoExiste):
+        repo.marcar_aviso(conn, "no_existe", date(2026, 12, 26), date(2026, 12, 24))
+
+
+def test_al_pagar_el_periodo_nuevo_se_vuelve_a_avisar_aunque_el_anterior_ya_tuviera_aviso(conn):
+    cid = cliente(conn, "luis", prueba=FIN_PRUEBA)
+    repo.marcar_aviso(conn, "luis", date(2026, 12, 26), date(2026, 12, 24))
+    pago(conn, cid, "2026-12-24 10:00-04")  # periodo nuevo: vence el 26 ene
+    assert repo.avisos_de_vencimiento(conn, date(2026, 12, 25)) == []
+    (aviso,) = repo.avisos_de_vencimiento(conn, date(2027, 1, 23))
+    assert aviso.tipo == "pago" and aviso.vence_el == date(2027, 1, 26)
+    assert repo.marcar_aviso(conn, "luis", date(2027, 1, 26), date(2027, 1, 23)) == "pago"
+    assert conn.execute("SELECT count(*) AS n FROM avisos").fetchone()["n"] == 2
+
+
+def test_la_tabla_avisos_solo_acepta_los_dos_tipos_y_un_aviso_por_periodo(conn):
+    cid = cliente(conn)
+    with pytest.raises(psycopg.errors.CheckViolation), conn.transaction():
+        conn.execute("INSERT INTO avisos (cliente_id, tipo, vence_el) VALUES (%s, 'otro', '2026-12-26')", (cid,))
+    conn.execute("INSERT INTO avisos (cliente_id, tipo, vence_el) VALUES (%s, 'pago', '2026-12-26')", (cid,))
+    with pytest.raises(psycopg.errors.UniqueViolation), conn.transaction():
+        conn.execute("INSERT INTO avisos (cliente_id, tipo, vence_el) VALUES (%s, 'pago', '2026-12-26')", (cid,))
+
+
+def test_los_datos_de_pago_se_editan_en_la_base_y_llegan_a_todos_los_avisos(conn):
+    cliente(conn, "luis", prueba=FIN_PRUEBA)
+    conn.execute("UPDATE mensajes SET texto = 'Banco X, cuenta 000 a nombre de Fulano. Gracias, {nombre}.' WHERE clave = 'datos_de_pago'")
+    (aviso,) = repo.avisos_de_vencimiento(conn, date(2026, 12, 24))
+    assert aviso.texto.endswith("Banco X, cuenta 000 a nombre de Fulano. Gracias, Cliente luis.")
+
+
+def test_un_mensaje_con_fecha_sin_dar_la_fecha_es_un_error_y_no_manda_la_llave(conn):
+    with pytest.raises(ValueError, match="fecha"):
+        repo.mensaje(conn, "aviso_prueba_cuerpo", "Ana")
+    assert "26 de diciembre de 2026" in repo.mensaje(conn, "aviso_prueba_cuerpo", "Ana", "26 de diciembre de 2026")
+
+
+def test_un_nombre_con_llaves_no_se_vuelve_a_interpretar(conn):
+    texto = repo.mensaje(conn, "aviso_pago_cuerpo", "{datos_de_pago}{fecha}", "1 de enero de 2027")
+    assert texto.startswith("Hola {datos_de_pago}{fecha}. Tu plan")
+    assert texto.count("Escríbenos para recibir los datos de pago.") == 1

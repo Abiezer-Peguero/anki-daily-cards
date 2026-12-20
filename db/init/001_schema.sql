@@ -110,11 +110,32 @@ INSERT INTO mensajes (clave, texto) VALUES
     ('correo_asunto',
      'Tarjetas de Anki hoy'),
     ('correo_cuerpo',
-     'Hola {nombre}. Adjunto tu paquete de tarjetas Anki de hoy: ábrelo con Anki para importarlo. Que lo disfrutes.');
+     'Hola {nombre}. Adjunto tu paquete de tarjetas Anki de hoy: ábrelo con Anki para importarlo. Que lo disfrutes.'),
+    ('datos_de_pago',
+     'Escríbenos para recibir los datos de pago.'),
+    ('aviso_prueba_asunto',
+     'Vencimiento de capa gratuita Anki'),
+    ('aviso_prueba_cuerpo',
+     'Hola {nombre}. Tu prueba gratuita de tarjetas Anki cubre hasta el {fecha}. Para seguir recibiéndolas sin interrupción, haz tu pago antes de esa fecha. {datos_de_pago}'),
+    ('aviso_pago_asunto',
+     'Vencimiento de tu plan Anki'),
+    ('aviso_pago_cuerpo',
+     'Hola {nombre}. Tu plan de tarjetas Anki cubre hasta el {fecha}. Para seguir recibiéndolas sin interrupción, renueva tu pago antes de esa fecha. {datos_de_pago}');
 
 -- 8. repartos (DF3-40): un renglon por dia en que el reparto diario ya empezo. n8n lo reclama con
 --    POST /reparto/iniciar: el primero que inserta la fecha del dia hace el reparto; los demas no.
 CREATE TABLE repartos (
     fecha        date PRIMARY KEY,                       -- el dia en la hora del negocio (America/Santo_Domingo)
     iniciado_en  timestamptz NOT NULL DEFAULT now()
+);
+
+-- 9. avisos (DF3-49, P38): aviso de vencimiento ya enviado. Una fila por cliente, tipo y fin de periodo (`vence_el` = primer dia
+--    sin cobertura): asi el aviso sale UNA vez por periodo y, si el cliente paga, el periodo nuevo se puede avisar otra vez.
+CREATE TABLE avisos (
+    id          integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    cliente_id  integer     NOT NULL REFERENCES clientes (id),
+    tipo        text        NOT NULL CHECK (tipo IN ('prueba', 'pago')),
+    vence_el    date        NOT NULL,
+    enviado_en  timestamptz NOT NULL DEFAULT now(),
+    UNIQUE (cliente_id, tipo, vence_el)
 );

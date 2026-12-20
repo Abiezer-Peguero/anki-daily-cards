@@ -61,6 +61,7 @@ def _borrar_uno(codigo: str) -> None:
         conn.execute("DELETE FROM oraciones WHERE contenido_id IN (SELECT id FROM contenidos WHERE cliente_id = %s)", (cid,))
         conn.execute("DELETE FROM contenidos WHERE cliente_id = %s", (cid,))
         conn.execute("DELETE FROM pagos WHERE cliente_id = %s", (cid,))
+        conn.execute("DELETE FROM avisos WHERE cliente_id = %s", (cid,))
         conn.execute("DELETE FROM clientes WHERE id = %s", (cid,))
         print(f"Borrado el cliente '{codigo}' y todo lo suyo.")
 

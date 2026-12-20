@@ -753,3 +753,87 @@ def test_iniciar_con_la_base_caida_es_503_sin_detalles(make_client, es_miercoles
 def test_iniciar_sin_configuracion_es_503_con_el_mensaje_de_configuracion(make_client, es_miercoles):
     r = iniciar(make_client(conexion_que_falla(ConfigError("Falta POSTGRES_PASSWORD en .env."))))
     assert r.status_code == 503 and r.json()["detail"] == "Falta POSTGRES_PASSWORD en .env."
+
+
+# ------------------------------------------------------------------ aviso de vencimiento (DF3-49, P38)
+FIN_PRUEBA_AVISO = date(2026, 12, 25)  # vence_el = 26 dic; el aviso sale del 23 al 25
+
+
+def avisos(api, headers=HEADERS):
+    return api.get("/avisos/vencimiento", headers=headers)
+
+
+def aviso_enviado(api, codigo="cristofer", vence_el="2026-12-26", headers=HEADERS):
+    return api.post(f"/clientes/{codigo}/avisos/vencimiento/enviado", headers=headers, json={"vence_el": vence_el})
+
+
+@pytest.fixture
+def en_ventana(es_miercoles):
+    es_miercoles["hoy"] = date(2026, 12, 24)
+    return es_miercoles
+
+
+def test_los_avisos_piden_la_api_key(api, en_ventana):
+    for headers in ({}, {"X-API-Key": "otra"}):
+        assert avisos(api, headers=headers).status_code == 401
+        assert aviso_enviado(api, headers=headers).status_code == 401
+
+
+def test_sin_clientes_por_vencer_no_hay_avisos(api, conn, en_ventana):  # noqa: F811
+    cliente(conn, prueba=date(2027, 3, 1))
+    assert avisos(api).json() == {"fecha": "2026-12-24", "avisos": []}
+
+
+def test_los_avisos_traen_lo_que_n8n_necesita_para_mandar_el_correo(api, conn, en_ventana):  # noqa: F811
+    cliente(conn, prueba=FIN_PRUEBA_AVISO, email="luis@example.com")
+    r = avisos(api)
+    assert r.status_code == 200 and r.json()["fecha"] == "2026-12-24"
+    (a,) = r.json()["avisos"]
+    assert set(a) == {"codigo", "nombre", "email", "tipo", "vence_el", "cubierto_hasta", "asunto", "texto"}
+    assert (a["codigo"], a["email"], a["tipo"]) == ("cristofer", "luis@example.com", "prueba")
+    assert (a["vence_el"], a["cubierto_hasta"]) == ("2026-12-26", "2026-12-25")
+    assert a["asunto"] == "Vencimiento de capa gratuita Anki" and "25 de diciembre de 2026" in a["texto"]
+    assert conn.execute("SELECT count(*) AS n FROM avisos").fetchone()["n"] == 0  # pedirlos no registra nada
+
+
+def test_marcar_el_aviso_lo_saca_de_la_lista(api, conn, en_ventana):  # noqa: F811
+    cliente(conn, prueba=FIN_PRUEBA_AVISO)
+    r = aviso_enviado(api, codigo="CRISTOFER")
+    assert r.status_code == 200 and r.json() == {"codigo": "cristofer", "tipo": "prueba", "vence_el": "2026-12-26"}
+    assert avisos(api).json()["avisos"] == []
+
+
+def test_marcar_dos_veces_el_mismo_aviso_es_409(api, conn, en_ventana):  # noqa: F811
+    cliente(conn, prueba=FIN_PRUEBA_AVISO)
+    assert aviso_enviado(api).status_code == 200
+    r = aviso_enviado(api)
+    assert r.status_code == 409 and r.json()["detail"]["motivo"] == "aviso_ya_enviado"
+
+
+def test_marcar_el_aviso_de_otro_periodo_o_fuera_de_la_ventana_es_409(api, conn, en_ventana):  # noqa: F811
+    cliente(conn, prueba=FIN_PRUEBA_AVISO)
+    r = aviso_enviado(api, vence_el="2027-01-26")
+    assert r.status_code == 409 and r.json()["detail"]["motivo"] == "aviso_no_vigente"
+    en_ventana["hoy"] = date(2026, 12, 20)
+    r = aviso_enviado(api)
+    assert r.status_code == 409 and r.json()["detail"]["motivo"] == "aviso_no_vigente"
+    assert conn.execute("SELECT count(*) AS n FROM avisos").fetchone()["n"] == 0
+
+
+def test_marcar_el_aviso_de_un_cliente_que_no_existe_es_404(api, en_ventana):
+    assert aviso_enviado(api, codigo="no_existe").status_code == 404
+
+
+@pytest.mark.parametrize("cuerpo", [None, {}, {"vence_el": "no es fecha"}, {"vence_el": "2026-13-45"}])
+def test_marcar_el_aviso_con_un_cuerpo_malo_es_422(api, conn, en_ventana, cuerpo):  # noqa: F811
+    cliente(conn, prueba=FIN_PRUEBA_AVISO)
+    r = api.post("/clientes/cristofer/avisos/vencimiento/enviado", headers=HEADERS, json=cuerpo)
+    assert r.status_code == 422
+
+
+def test_los_avisos_con_la_base_caida_son_503_sin_detalles(make_client):
+    cliente_http = make_client(conexion_que_falla(psycopg.OperationalError("clave-secreta 127.0.0.1")))
+    for r in (cliente_http.get("/avisos/vencimiento", headers=HEADERS),
+              cliente_http.post("/clientes/x/avisos/vencimiento/enviado", headers=HEADERS, json={"vence_el": "2026-12-26"})):
+        assert r.status_code == 503 and r.json()["detail"] == "La base de datos no responde."
+        assert "clave-secreta" not in r.text and "127.0.0.1" not in r.text

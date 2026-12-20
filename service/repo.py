@@ -6,8 +6,9 @@ llama decide cuando confirmar. Los errores esperados son excepciones propias; ni
 from __future__ import annotations
 
 from collections.abc import Sequence
+import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from typing import Any
 
 import psycopg
@@ -15,7 +16,7 @@ from psycopg import errors
 
 from service.cedula import CedulaInvalida, hmac_cedula
 from service.lotes import siguiente_rango, simular
-from service.periodo import ZONA_NEGOCIO, calcular_vencimiento, esta_cubierto
+from service.periodo import ZONA_NEGOCIO, calcular_vencimiento, esta_cubierto, fecha_larga
 
 _UNIQUE_CAMPO = {
     "clientes_codigo_key": "codigo",
@@ -48,6 +49,14 @@ class LoteNoExiste(LookupError):
 
 class LoteYaEnviado(Exception):
     """Ese lote ya se envio: no se vuelve a enviar (DF3-8)."""
+
+
+class AvisoYaEnviado(Exception):
+    """Ese aviso de vencimiento ya quedo registrado para ese periodo (DF3-49)."""
+
+
+class AvisoNoVigente(Exception):
+    """Ese aviso ya no corresponde: el cliente no esta activo, esta fuera de la ventana o su periodo cambio (DF3-49)."""
 
 
 class PeriodoVencido(Exception):
@@ -393,12 +402,101 @@ def guardar_job(conn: psycopg.Connection[Any], entrega_id: int, job_id: str) -> 
         raise LoteNoExiste("No existe esa entrega.")
 
 
-def mensaje(conn: psycopg.Connection[Any], clave: str, nombre: str) -> str:
-    """Un texto fijo de la tabla `mensajes` (ultimo_lote, contenido_en_cola) con {nombre} reemplazado."""
+_MARCADOR = re.compile(r"\{(nombre|fecha|datos_de_pago)\}")
+
+
+def _texto_fijo(conn: psycopg.Connection[Any], clave: str) -> str:
     row = conn.execute("SELECT texto FROM mensajes WHERE clave = %s", (clave,)).fetchone()
     if row is None:
         raise LookupError(f"No existe el mensaje '{clave}'.")
-    return row["texto"].replace("{nombre}", nombre)
+    return row["texto"]
+
+
+def mensaje(conn: psycopg.Connection[Any], clave: str, nombre: str, fecha: str | None = None) -> str:
+    """Un texto fijo de la tabla `mensajes` con sus marcadores reemplazados: {nombre}; {fecha} (el texto de la fecha ya
+    escrita, p. ej. 26 de diciembre de 2026; si el mensaje la lleva y no se da, es un error para no mandar la llave al
+    cliente); y {datos_de_pago}, que se toma de la clave `datos_de_pago` (solo con {nombre} reemplazado en ella).
+    Todo se reemplaza en una sola pasada: un valor que traiga llaves (un nombre raro) no se vuelve a interpretar."""
+    texto = _texto_fijo(conn, clave)
+
+    def valor(m: re.Match[str]) -> str:
+        marcador = m.group(1)
+        if marcador == "nombre":
+            return nombre
+        if marcador == "fecha":
+            if fecha is None:
+                raise ValueError(f"El mensaje '{clave}' lleva {{fecha}} y no se dio la fecha.")
+            return fecha
+        return _texto_fijo(conn, "datos_de_pago").replace("{nombre}", nombre)
+
+    return _MARCADOR.sub(valor, texto)
+
+
+# ------------------------------------------------------------------ aviso de vencimiento (DF3-49, DF3-50)
+DIAS_AVISO = 3  # el aviso sale desde 3 dias antes del primer dia sin cobertura hasta el dia anterior a ese
+TIPO_AVISO_PRUEBA = "prueba"  # el cliente todavia no tiene ningun pago que cuente: su periodo es la prueba gratuita
+TIPO_AVISO_PAGO = "pago"
+
+
+@dataclass(frozen=True)
+class Aviso:
+    """Un aviso de vencimiento listo para mandar por correo (solo datos: no cambia nada hasta `marcar_aviso`)."""
+
+    codigo: str
+    nombre: str
+    email: str
+    tipo: str
+    vence_el: date  # primer dia sin cobertura
+    cubierto_hasta: date  # ultimo dia con cobertura
+    asunto: str
+    texto: str
+
+
+def avisos_de_vencimiento(conn: psycopg.Connection[Any], hoy: date | None = None) -> list[Aviso]:
+    """Los avisos de vencimiento que toca mandar hoy, por orden de registro, SIN cambiar nada (solo lectura).
+
+    Toca avisar a un cliente 'activo' cuando hoy esta entre `vence_el - 3 dias` y el dia anterior a `vence_el` (incluidos) y
+    para ese periodo todavia no se registro el aviso. Es una ventana, no un dia exacto: si el servicio estuvo apagado el
+    dia justo, el aviso sale al siguiente. El aviso es de la prueba gratuita si el cliente aun no tiene un pago que
+    cuente, y del periodo pagado si ya lo tiene (cada uno con su asunto y texto en `mensajes`).
+    """
+    dia = hoy or _hoy(conn)
+    avisos = []
+    for cid in clientes_activos(conn):
+        periodo = _periodo_a_avisar(conn, cid, dia)
+        if periodo is None:
+            continue
+        cli, vence, tipo = periodo
+        if _aviso_registrado(conn, cid, tipo, vence):
+            continue
+        ultimo_dia = vence - timedelta(days=1)
+        avisos.append(Aviso(
+            codigo=cli["codigo"], nombre=cli["nombre"], email=cli["email"], tipo=tipo, vence_el=vence,
+            cubierto_hasta=ultimo_dia,
+            asunto=mensaje(conn, f"aviso_{tipo}_asunto", cli["nombre"], fecha_larga(ultimo_dia)),
+            texto=mensaje(conn, f"aviso_{tipo}_cuerpo", cli["nombre"], fecha_larga(ultimo_dia)),
+        ))
+    return avisos
+
+
+def marcar_aviso(conn: psycopg.Connection[Any], codigo: str, vence_el: date, hoy: date | None = None) -> str:
+    """Deja registrado que el aviso de vencimiento de ese periodo ya se mando (lo hace n8n SOLO si el correo salio).
+    Devuelve el tipo ('prueba' o 'pago'). Lanza ClienteNoExiste, AvisoNoVigente (el cliente no esta activo, esta fuera de
+    la ventana o su `vence_el` ya no es el dado) o AvisoYaEnviado; en los tres casos no cambia nada."""
+    cliente_id = id_por_codigo(conn, codigo)
+    _bloquear_cliente(conn, cliente_id)
+    periodo = _periodo_a_avisar(conn, cliente_id, hoy or _hoy(conn))
+    if periodo is None or periodo[1] != vence_el:
+        raise AvisoNoVigente("Ese aviso ya no corresponde al periodo actual del cliente.")
+    _, vence, tipo = periodo
+    fila = conn.execute(
+        "INSERT INTO avisos (cliente_id, tipo, vence_el) VALUES (%s, %s, %s) "
+        "ON CONFLICT (cliente_id, tipo, vence_el) DO NOTHING RETURNING id",
+        (cliente_id, tipo, vence),
+    ).fetchone()
+    if fila is None:
+        raise AvisoYaEnviado("Ese aviso ya se envio para este periodo.")
+    return tipo
 
 
 # ------------------------------------------------------------------ internos
@@ -414,6 +512,34 @@ def _tiene_lote_de_hoy(conn: psycopg.Connection[Any], cliente_id: int, dia: date
         "SELECT 1 FROM entregas WHERE cliente_id = %s AND estado <> 'descartado' "
         "AND (generado_en AT TIME ZONE %s)::date = %s LIMIT 1",
         (cliente_id, ZONA_NEGOCIO, dia),
+    ).fetchone() is not None
+
+
+def _periodo_a_avisar(conn: psycopg.Connection[Any], cliente_id: int, dia: date) -> tuple[Any, date, str] | None:
+    """(fila del cliente, vence_el, tipo) si ese cliente esta activo y `dia` cae en la ventana de aviso; si no, None.
+    No mira si el aviso ya se registro."""
+    cli = conn.execute("SELECT codigo, nombre, email, estado FROM clientes WHERE id = %s", (cliente_id,)).fetchone()
+    if cli is None or cli["estado"] != "activo":
+        return None
+    vence = _vence_el(conn, cliente_id)
+    if vence is None or not (vence - timedelta(days=DIAS_AVISO) <= dia < vence):
+        return None
+    tipo = TIPO_AVISO_PAGO if _tiene_pagos_que_cuentan(conn, cliente_id) else TIPO_AVISO_PRUEBA
+    return cli, vence, tipo
+
+
+def _tiene_pagos_que_cuentan(conn: psycopg.Connection[Any], cliente_id: int) -> bool:
+    """True si el cliente tiene algun pago que cubre un mes (mismo criterio que `_vence_el`: monto >= precio del plan)."""
+    return conn.execute(
+        "SELECT 1 FROM pagos p JOIN clientes c ON c.id = p.cliente_id JOIN planes pl ON pl.id = c.plan_id "
+        "WHERE p.cliente_id = %s AND p.monto >= pl.precio_mensual LIMIT 1",
+        (cliente_id,),
+    ).fetchone() is not None
+
+
+def _aviso_registrado(conn: psycopg.Connection[Any], cliente_id: int, tipo: str, vence: date) -> bool:
+    return conn.execute(
+        "SELECT 1 FROM avisos WHERE cliente_id = %s AND tipo = %s AND vence_el = %s", (cliente_id, tipo, vence)
     ).fetchone() is not None
 
 

@@ -3,7 +3,7 @@ from datetime import date
 
 import pytest
 
-from service.periodo import calcular_vencimiento, esta_cubierto, sumar_meses
+from service.periodo import calcular_vencimiento, esta_cubierto, fecha_larga, sumar_meses
 
 
 @pytest.mark.parametrize(
@@ -73,3 +73,16 @@ def test_un_pago_de_varios_meses_suma_todos_sus_meses():
 def test_un_pago_de_varios_meses_tambien_se_suma_al_final_del_periodo_vigente():
     pagos = [(date(2026, 12, 1), 1), (date(2026, 12, 20), 2)]
     assert calcular_vencimiento(None, pagos) == date(2027, 3, 1)  # dic, luego ene y feb: cubierto hasta el 28 feb
+
+
+@pytest.mark.parametrize(
+    ("dia", "esperado"),
+    [
+        (date(2026, 12, 26), "26 de diciembre de 2026"),
+        (date(2027, 1, 1), "1 de enero de 2027"),  # el dia sin cero a la izquierda
+        (date(2028, 2, 29), "29 de febrero de 2028"),
+        (date(2026, 9, 5), "5 de septiembre de 2026"),
+    ],
+)
+def test_fecha_larga_en_espanol(dia, esperado):
+    assert fecha_larga(dia) == esperado
