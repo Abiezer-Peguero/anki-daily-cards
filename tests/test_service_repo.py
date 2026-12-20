@@ -417,7 +417,9 @@ def test_mensajes_fijos_reemplazan_el_nombre(conn):
     # DF3-42: el aviso de ultimo lote va como segundo parrafo del correo (que ya saluda): sin saludo propio y solo pide un enlace
     ultimo = repo.mensaje(conn, "ultimo_lote", "Ana")
     assert "{nombre}" not in ultimo and not ultimo.startswith("Hola") and "audio" not in ultimo.lower() and "enlace" in ultimo
-    assert repo.mensaje(conn, "contenido_en_cola", "Luis").startswith("Hola Luis.")
+    # P37 / DF3-33: el contenido nuevo nunca se rechaza, queda en la cola; el mensaje va solo, por eso lleva su propio saludo
+    cola = repo.mensaje(conn, "contenido_en_cola", "Luis")
+    assert cola.startswith("Hola Luis.") and "{nombre}" not in cola and "cola" in cola and "antes de solicitar" not in cola
     with pytest.raises(LookupError):
         repo.mensaje(conn, "no_existe", "Ana")
 

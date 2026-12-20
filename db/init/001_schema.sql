@@ -106,7 +106,7 @@ INSERT INTO mensajes (clave, texto) VALUES
     ('ultimo_lote',
      'Este archivo es el último de todo el contenido generado hasta ahora. Si quieres más oraciones, envíanos otro enlace.'),
     ('contenido_en_cola',
-     'Hola {nombre}. Ya tienes contenido en cola: primero debes recibir todo ese contenido antes de solicitar uno nuevo.'),
+     'Hola {nombre}. Recibimos tu contenido y quedó en tu cola: lo recibirás cuando termines de recibir el contenido anterior.'),
     ('correo_asunto',
      'Tarjetas de Anki hoy'),
     ('correo_cuerpo',
