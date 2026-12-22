@@ -145,7 +145,9 @@ def _operator_message(update: dict, operator_chat_id: int) -> tuple[dict, dict |
     if chat.get("type") != "private" or chat.get("id") != operator_chat_id or sender.get("id") != operator_chat_id:
         return None
     date = msg.get("date")
-    base = {"update_id": update["update_id"], "chat_id": operator_chat_id, "date": date if isinstance(date, int) else None}
+    message_id = msg.get("message_id")  # para que n8n pueda borrar un mensaje con una cedula (P39)
+    base = {"update_id": update["update_id"], "chat_id": operator_chat_id, "date": date if isinstance(date, int) else None,
+            "message_id": message_id if isinstance(message_id, int) else None}
 
     text = msg.get("text")
     if isinstance(text, str):

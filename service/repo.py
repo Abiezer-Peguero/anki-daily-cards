@@ -9,14 +9,17 @@ from collections.abc import Sequence
 import re
 from dataclasses import dataclass
 from datetime import date, timedelta
+from decimal import Decimal, InvalidOperation
 from typing import Any
 
 import psycopg
 from psycopg import errors
 
-from service.cedula import CedulaInvalida, hmac_cedula
+from service.cedula import CedulaInvalida, clave_hmac, hmac_cedula
 from service.lotes import siguiente_rango, simular
 from service.periodo import ZONA_NEGOCIO, calcular_vencimiento, esta_cubierto, fecha_larga
+
+_PARECE_CEDULA = re.compile(r"\d{3}-?\d{7}-?\d")  # 11 digitos, con o sin guiones (001-1234567-8)
 
 _UNIQUE_CAMPO = {
     "clientes_codigo_key": "codigo",
@@ -57,6 +60,18 @@ class AvisoYaEnviado(Exception):
 
 class AvisoNoVigente(Exception):
     """Ese aviso ya no corresponde: el cliente no esta activo, esta fuera de la ventana o su periodo cambio (DF3-49)."""
+
+
+class PagoInvalido(ValueError):
+    """El monto o la fecha de un pago no sirven (P39). El mensaje nunca repite lo que escribio el operador."""
+
+
+class PagoDuplicado(Exception):
+    """Ya hay un pago del mismo cliente, con el mismo monto y el mismo dia: no se registra otro (P39)."""
+
+    def __init__(self, pago_id: int, codigo: str, nombre: str, monto: Decimal, dia: date) -> None:
+        super().__init__("Ya hay un pago igual registrado ese dia.")
+        self.pago_id, self.codigo, self.nombre, self.monto, self.dia = pago_id, codigo, nombre, monto, dia
 
 
 class PeriodoVencido(Exception):
@@ -101,6 +116,8 @@ def crear_cliente(
     """
     codigo = codigo.strip().lower()
     email = email.strip().lower()
+    if _PARECE_CEDULA.fullmatch(codigo):  # `pago <cedula o codigo>` distingue una de otro por esa forma
+        raise RegistroError("codigo", "El codigo no puede parecer una cedula (11 digitos).")
     try:
         cedula_hmac = hmac_cedula(cedula, clave_hmac)
     except CedulaInvalida as exc:
@@ -517,6 +534,99 @@ def marcar_aviso(conn: psycopg.Connection[Any], codigo: str, vence_el: date, hoy
     if fila is None:
         raise AvisoYaEnviado("Ese aviso ya se envio para este periodo.")
     return tipo
+
+
+# ------------------------------------------------------------------ pagos (P39, paso 1)
+MONTO_MAXIMO = Decimal("1000000")  # tope contra errores de tecleo (el campo admite mas)
+DIAS_ATRAS_MAXIMO = 366  # una fecha mas vieja se toma como error de tecleo
+
+
+@dataclass(frozen=True)
+class PagoRegistrado:
+    """Lo que paso al registrar un pago: sin la cedula (nunca se devuelve ni se guarda)."""
+
+    pago_id: int
+    codigo: str
+    nombre: str
+    monto: Decimal
+    dia: date
+    por_cedula: bool
+    estado_antes: str
+    estado_despues: str
+    precio_mensual: Decimal
+    meses: int  # meses que cubre este pago (0 si es menor al precio: no suma cobertura, DF3-34)
+    vence_el: date | None  # primer dia sin cobertura despues de este pago
+
+
+def cliente_por_identificador(conn: psycopg.Connection[Any], identificador: str, *, bloquear: bool = False) -> tuple[Any, bool]:
+    """(fila del cliente, por_cedula). 11 digitos (con o sin guiones) = cedula: se busca por su HMAC; otra cosa = codigo.
+    Lanza ClienteNoExiste (sin repetir lo escrito) o ConfigError si falta CEDULA_HMAC_KEY."""
+    texto = identificador.strip()
+    por_cedula = _PARECE_CEDULA.fullmatch(texto) is not None
+    candado = " FOR UPDATE" if bloquear else ""
+    if por_cedula:
+        fila = conn.execute(
+            "SELECT id, codigo, nombre, estado, plan_id FROM clientes WHERE cedula_hmac = %s" + candado,
+            (hmac_cedula(texto, clave_hmac()),),
+        ).fetchone()
+    else:
+        fila = conn.execute(
+            "SELECT id, codigo, nombre, estado, plan_id FROM clientes WHERE codigo = %s" + candado, (texto.lower(),)
+        ).fetchone()
+    if fila is None:
+        raise ClienteNoExiste("No existe ese cliente.")
+    return fila, por_cedula
+
+
+def registrar_pago(
+    conn: psycopg.Connection[Any], identificador: str, monto: Decimal, fecha: date | None = None, hoy: date | None = None
+) -> PagoRegistrado:
+    """Registra un pago del cliente (por codigo o cedula). Sin `fecha`, es de hoy (hora del negocio).
+
+    Un pago menor al precio del plan se guarda pero no suma cobertura (DF3-34). Un pago de un cliente `inactivo` o
+    `cancelado` lo reactiva; uno `bloqueado` sigue bloqueado (C5). Dos pagos del mismo cliente con el mismo monto y el
+    mismo dia no se registran (PagoDuplicado). Lanza ClienteNoExiste, PagoInvalido o PagoDuplicado sin cambiar nada.
+    """
+    try:
+        monto = Decimal(monto)
+    except (InvalidOperation, TypeError, ValueError):
+        raise PagoInvalido("El monto no es un numero.") from None
+    if not monto.is_finite() or monto <= 0 or monto > MONTO_MAXIMO or monto != monto.quantize(Decimal("0.01")):
+        raise PagoInvalido("El monto debe ser mayor que 0, de hasta 1,000,000 y con a lo sumo 2 decimales.")
+    monto = monto.quantize(Decimal("0.01"))  # siempre con 2 decimales, como se guarda (850 -> 850.00)
+    dia_hoy = hoy or _hoy(conn)
+    dia = fecha or dia_hoy
+    if dia > dia_hoy:
+        raise PagoInvalido("La fecha del pago no puede ser futura.")
+    if dia < dia_hoy - timedelta(days=DIAS_ATRAS_MAXIMO):
+        raise PagoInvalido(f"La fecha del pago no puede ser de hace mas de {DIAS_ATRAS_MAXIMO} dias.")
+    cli, por_cedula = cliente_por_identificador(conn, identificador, bloquear=True)
+    repetido = conn.execute(
+        "SELECT id FROM pagos WHERE cliente_id = %s AND monto = %s AND (pagado_en AT TIME ZONE %s)::date = %s LIMIT 1",
+        (cli["id"], monto, ZONA_NEGOCIO, dia),
+    ).fetchone()
+    if repetido is not None:
+        raise PagoDuplicado(repetido["id"], cli["codigo"], cli["nombre"], monto, dia)
+    if fecha is None:
+        pago = conn.execute(
+            "INSERT INTO pagos (cliente_id, pagado_en, monto) VALUES (%s, now(), %s) RETURNING id", (cli["id"], monto)
+        ).fetchone()
+    else:  # un pago de otro dia se guarda al mediodia de ese dia en la hora del negocio
+        pago = conn.execute(
+            "INSERT INTO pagos (cliente_id, pagado_en, monto) VALUES (%s, (%s::date + time '12:00') AT TIME ZONE %s, %s) "
+            "RETURNING id",
+            (cli["id"], dia, ZONA_NEGOCIO, monto),
+        ).fetchone()
+    estado_despues = cli["estado"]
+    if cli["estado"] in ("inactivo", "cancelado"):
+        conn.execute("UPDATE clientes SET estado = 'activo' WHERE id = %s", (cli["id"],))
+        estado_despues = "activo"
+    precio = conn.execute("SELECT precio_mensual FROM planes WHERE id = %s", (cli["plan_id"],)).fetchone()["precio_mensual"]
+    return PagoRegistrado(
+        pago_id=pago["id"], codigo=cli["codigo"], nombre=cli["nombre"], monto=monto, dia=dia, por_cedula=por_cedula,
+        estado_antes=cli["estado"], estado_despues=estado_despues, precio_mensual=precio, meses=int(monto // precio),
+        vence_el=_vence_el(conn, cli["id"]),
+    )
 
 
 # ------------------------------------------------------------------ internos

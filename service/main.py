@@ -155,6 +155,7 @@ class TelegramMessage(BaseModel):
     kind: str = "text"  # text | document
     text: str = ""      # el texto del mensaje; en un documento, el contenido del .txt (vacio si hay `problem`)
     date: int | None = None
+    message_id: int | None = None  # id del mensaje en el chat: n8n lo usa para borrar uno que lleva una cedula (P39)
     file_name: str | None = None
     caption: str | None = None
     problem: str | None = None  # el documento no se pudo usar (no es .txt, pesa mucho, no es UTF-8...): explicarselo al operador

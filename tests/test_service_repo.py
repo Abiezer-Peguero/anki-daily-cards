@@ -985,3 +985,143 @@ def test_el_aviso_pide_el_comprobante_despues_de_los_datos_de_pago(conn):
 def test_el_aviso_del_plan_pagado_tambien_pide_el_comprobante(conn):
     assert repo.mensaje(conn, "aviso_pago_cuerpo", "Ana", "26 de diciembre de 2026").endswith("\n\n" + COMPROBANTE)
     assert repo.mensaje(conn, "aviso_prueba_cuerpo", "Ana", "26 de diciembre de 2026").endswith("\n\n" + COMPROBANTE)
+
+
+# ------------------------------------------------------------------ pagos por comando (P39, paso 1)
+from decimal import Decimal  # noqa: E402
+
+from service.periodo import sumar_meses  # noqa: E402
+
+CEDULA = "001-1234567-8"
+
+
+@pytest.fixture
+def con_clave(monkeypatch):
+    monkeypatch.setenv("CEDULA_HMAC_KEY", KEY.decode("utf-8"))  # la de `cliente(...)`: el HMAC de la cedula coincide
+
+
+def pagos_de(conn, cid):
+    return conn.execute("SELECT id, monto, (pagado_en AT TIME ZONE 'America/Santo_Domingo')::date AS dia FROM pagos "
+                        "WHERE cliente_id = %s ORDER BY id", (cid,)).fetchall()
+
+
+def test_el_cliente_se_encuentra_por_codigo_o_por_cedula(conn, con_clave):
+    cid = cliente(conn)
+    for texto, por_cedula in (("cristofer", False), ("  CRISTOFER ", False), ("001-1234567-8", True), ("00112345678", True),
+                              ("001-12345678", True), ("00112345678 ", True)):
+        fila, por = repo.cliente_por_identificador(conn, texto)
+        assert (fila["id"], por) == (cid, por_cedula), texto
+
+
+def test_un_cliente_que_no_existe_no_repite_lo_escrito(conn, con_clave):
+    cliente(conn)
+    for texto in ("nadie", "002-7654321-0"):
+        with pytest.raises(repo.ClienteNoExiste) as exc:
+            repo.cliente_por_identificador(conn, texto)
+        assert texto not in str(exc.value) and "7654321" not in str(exc.value)
+
+
+def test_buscar_por_cedula_sin_clave_es_un_error_de_configuracion_y_por_codigo_no_la_necesita(conn, monkeypatch):
+    cliente(conn)
+    monkeypatch.delenv("CEDULA_HMAC_KEY", raising=False)
+    with pytest.raises(ConfigError) as exc:
+        repo.cliente_por_identificador(conn, CEDULA)
+    assert "1234567" not in str(exc.value)
+    assert repo.cliente_por_identificador(conn, "cristofer")[1] is False
+
+
+def test_un_codigo_no_puede_parecer_una_cedula(conn):
+    for codigo in ("00112345678", "001-1234567-8"):
+        with pytest.raises(repo.RegistroError) as exc:
+            cliente(conn, codigo=codigo, cedula="002-7654321-0")
+        assert exc.value.campo == "codigo"
+
+
+def test_un_pago_de_hoy_cubre_un_mes_desde_hoy(conn, con_clave):
+    cid = cliente(conn, prueba=None)
+    hoy = repo.hoy(conn)
+    p = repo.registrar_pago(conn, "cristofer", Decimal("850"))
+    assert (p.codigo, p.nombre, p.monto, p.dia, p.por_cedula) == ("cristofer", "Cliente cristofer", Decimal("850"), hoy, False)
+    assert (p.meses, p.vence_el, p.estado_antes, p.estado_despues) == (1, sumar_meses(hoy, 1), "activo", "activo")
+    assert [(r["monto"], r["dia"]) for r in pagos_de(conn, cid)] == [(Decimal("850.00"), hoy)]
+    assert repo.vence_el(conn, cid) == p.vence_el  # el calculo del periodo ya lo cuenta
+
+
+def test_dos_meses_y_pago_menor_al_precio(conn, con_clave):
+    cid = cliente(conn, prueba=None)
+    hoy = repo.hoy(conn)
+    assert repo.registrar_pago(conn, "cristofer", Decimal("1700")).meses == 2
+    cid2 = cliente(conn, "ana", cedula="002-7654321-0", prueba=None)
+    p = repo.registrar_pago(conn, "ana", Decimal("500"))
+    assert (p.meses, p.vence_el, p.precio_mensual) == (0, None, Decimal("850.00"))  # se guarda, no suma cobertura (DF3-34)
+    assert len(pagos_de(conn, cid2)) == 1 and repo.vence_el(conn, cid) == sumar_meses(hoy, 2)
+
+
+def test_un_pago_con_fecha_se_cuenta_desde_ese_dia(conn, con_clave):
+    cid = cliente(conn, prueba=None)
+    hoy = repo.hoy(conn)
+    antes = hoy - timedelta(days=10)
+    p = repo.registrar_pago(conn, "cristofer", Decimal("850"), antes)
+    assert (p.dia, p.vence_el) == (antes, sumar_meses(antes, 1))
+    assert [r["dia"] for r in pagos_de(conn, cid)] == [antes]
+
+
+def test_por_cedula_se_marca_y_el_resultado_no_lleva_la_cedula(conn, con_clave):
+    cliente(conn, prueba=None)
+    p = repo.registrar_pago(conn, CEDULA, Decimal("850"))
+    assert p.por_cedula is True and p.codigo == "cristofer"
+    assert "1234567" not in repr(p)
+
+
+@pytest.mark.parametrize("monto", ["0", "-5", "abc", "", "1000000.01", "850.123", "NaN", "Infinity", None])
+def test_un_monto_no_valido_se_rechaza_sin_guardar_nada(conn, con_clave, monto):
+    cid = cliente(conn, prueba=None)
+    with pytest.raises(repo.PagoInvalido):
+        repo.registrar_pago(conn, "cristofer", monto)
+    assert pagos_de(conn, cid) == []
+
+
+def test_el_monto_acepta_decimales_y_el_tope(conn, con_clave):
+    cliente(conn, prueba=None)
+    assert repo.registrar_pago(conn, "cristofer", Decimal("850.50")).monto == Decimal("850.50")
+    cliente(conn, "ana", cedula="002-7654321-0", prueba=None)
+    assert repo.registrar_pago(conn, "ana", Decimal("1000000")).meses == 1176
+
+
+def test_una_fecha_futura_o_muy_vieja_se_rechaza(conn, con_clave):
+    cid = cliente(conn, prueba=None)
+    hoy = repo.hoy(conn)
+    for fecha in (hoy + timedelta(days=1), hoy - timedelta(days=367)):
+        with pytest.raises(repo.PagoInvalido):
+            repo.registrar_pago(conn, "cristofer", Decimal("850"), fecha)
+    assert pagos_de(conn, cid) == []
+    assert repo.registrar_pago(conn, "cristofer", Decimal("850"), hoy - timedelta(days=366)).dia == hoy - timedelta(days=366)
+
+
+def test_el_mismo_pago_el_mismo_dia_no_se_registra_dos_veces(conn, con_clave):
+    cid = cliente(conn, prueba=None)
+    primero = repo.registrar_pago(conn, "cristofer", Decimal("850"))
+    for ident in ("cristofer", CEDULA):
+        with pytest.raises(repo.PagoDuplicado) as exc:
+            repo.registrar_pago(conn, ident, Decimal("850.00"))
+        assert (exc.value.pago_id, exc.value.codigo, exc.value.monto) == (primero.pago_id, "cristofer", Decimal("850.00"))
+    assert len(pagos_de(conn, cid)) == 1
+    # otro monto, o el mismo monto otro dia, SI es otro pago
+    repo.registrar_pago(conn, "cristofer", Decimal("900"))
+    repo.registrar_pago(conn, "cristofer", Decimal("850"), repo.hoy(conn) - timedelta(days=1))
+    assert len(pagos_de(conn, cid)) == 3
+
+
+@pytest.mark.parametrize("antes, despues", [("cancelado", "activo"), ("inactivo", "activo"), ("activo", "activo"), ("bloqueado", "bloqueado")])
+def test_un_pago_reactiva_inactivos_y_cancelados_pero_nunca_a_un_bloqueado(conn, con_clave, antes, despues):
+    cid = cliente(conn, prueba=None, estado=antes)
+    p = repo.registrar_pago(conn, "cristofer", Decimal("850"))
+    assert (p.estado_antes, p.estado_despues) == (antes, despues)
+    assert conn.execute("SELECT estado FROM clientes WHERE id = %s", (cid,)).fetchone()["estado"] == despues
+    assert len(pagos_de(conn, cid)) == 1  # el pago de un bloqueado se guarda igual
+
+
+def test_un_pago_a_un_cliente_que_no_existe_no_guarda_nada(conn, con_clave):
+    with pytest.raises(repo.ClienteNoExiste):
+        repo.registrar_pago(conn, "nadie", Decimal("850"))
+    assert conn.execute("SELECT count(*) AS n FROM pagos").fetchone()["n"] == 0

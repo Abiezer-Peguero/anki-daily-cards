@@ -866,3 +866,86 @@ def test_los_avisos_llevan_el_correo_de_soporte_al_final(api, conn, en_ventana):
     conn.execute("INSERT INTO mensajes (clave, texto) VALUES ('correo_soporte', 'ayuda@example.com')")
     (a,) = avisos(api).json()["avisos"]
     assert a["soporte"] == "ayuda@example.com" and a["texto"].endswith("\n\n" + PIE_SOPORTE)
+
+
+# ------------------------------------------------------------------ POST /pagos (P39, paso 1)
+CEDULA = "001-1234567-8"
+
+
+@pytest.fixture
+def con_clave(monkeypatch):
+    monkeypatch.setenv("CEDULA_HMAC_KEY", "k" * 32)  # la de `cliente(...)`
+
+
+def pagar(api, headers=HEADERS, **cuerpo):
+    return api.post("/pagos", headers=headers, json=cuerpo)
+
+
+def test_pagos_pide_la_api_key(api, con_clave):
+    for headers in ({}, {"X-API-Key": "otra"}):
+        assert pagar(api, headers=headers, cliente="cristofer", monto="850").status_code == 401
+
+
+def test_un_pago_por_codigo_devuelve_lo_que_se_registro(api, conn, con_clave):  # noqa: F811
+    cliente(conn, prueba=None)
+    r = pagar(api, cliente="Cristofer", monto="850")
+    assert r.status_code == 200
+    j = r.json()
+    hoy = repo.hoy(conn)
+    assert (j["codigo"], j["nombre"], j["monto"], j["fecha"], j["por_cedula"]) == ("cristofer", "Cliente cristofer", "850.00", hoy.isoformat(), False)
+    assert (j["estado_antes"], j["estado_despues"], j["precio_mensual"], j["meses"], j["cubre_mes"]) == ("activo", "activo", "850.00", 1, True)
+    assert j["vence_el"] == repo.vence_el(conn, repo.id_por_codigo(conn, "cristofer")).isoformat()
+    assert j["cubierto_hasta"] == (date.fromisoformat(j["vence_el"]) - timedelta(days=1)).isoformat()
+    assert conn.execute("SELECT count(*) AS n FROM pagos").fetchone()["n"] == 1
+
+
+def test_un_pago_por_cedula_con_fecha_y_la_respuesta_no_lleva_la_cedula(api, conn, con_clave):  # noqa: F811
+    cliente(conn, prueba=None)
+    antes = (repo.hoy(conn) - timedelta(days=3)).isoformat()
+    r = pagar(api, cliente=CEDULA, monto=850, fecha=antes)
+    assert r.status_code == 200 and r.json()["por_cedula"] is True and r.json()["fecha"] == antes
+    assert "1234567" not in r.text
+
+
+def test_un_pago_menor_al_precio_se_guarda_y_dice_que_no_cubre_un_mes(api, conn, con_clave):  # noqa: F811
+    cliente(conn, prueba=None)
+    j = pagar(api, cliente="cristofer", monto="500").json()
+    assert (j["meses"], j["cubre_mes"], j["vence_el"], j["cubierto_hasta"]) == (0, False, None, None)
+
+
+def test_un_pago_reactiva_a_un_cancelado(api, conn, con_clave):  # noqa: F811
+    cliente(conn, prueba=None, estado="cancelado")
+    j = pagar(api, cliente="cristofer", monto="850").json()
+    assert (j["estado_antes"], j["estado_despues"]) == ("cancelado", "activo")
+
+
+def test_cliente_inexistente_es_404_sin_repetir_la_cedula(api, conn, con_clave):  # noqa: F811
+    cliente(conn, prueba=None)
+    r = pagar(api, cliente="002-7654321-0", monto="850")
+    assert r.status_code == 404 and "7654321" not in r.text
+    assert pagar(api, cliente="nadie", monto="850").status_code == 404
+
+
+def test_pago_repetido_es_409_con_el_pago_anterior(api, conn, con_clave):  # noqa: F811
+    cliente(conn, prueba=None)
+    primero = pagar(api, cliente="cristofer", monto="850").json()
+    r = pagar(api, cliente=CEDULA, monto="850")
+    assert r.status_code == 409 and "1234567" not in r.text
+    d = r.json()["detail"]
+    assert (d["motivo"], d["pago_id"], d["codigo"], d["monto"], d["fecha"]) == ("pago_duplicado", primero["pago_id"], "cristofer", "850.00", primero["fecha"])
+    assert conn.execute("SELECT count(*) AS n FROM pagos").fetchone()["n"] == 1
+
+
+def test_monto_o_fecha_no_validos_son_422_y_no_guardan_nada(api, conn, con_clave):  # noqa: F811
+    cliente(conn, prueba=None)
+    manana = (repo.hoy(conn) + timedelta(days=1)).isoformat()
+    for cuerpo in ({"monto": "0"}, {"monto": "850.123"}, {"monto": "2000000"}, {"monto": "850", "fecha": manana}, {"monto": "abc"}):
+        assert pagar(api, cliente="cristofer", **cuerpo).status_code == 422, cuerpo
+    assert conn.execute("SELECT count(*) AS n FROM pagos").fetchone()["n"] == 0
+
+
+def test_buscar_por_cedula_sin_la_clave_es_503_sin_repetir_la_cedula(api, conn, monkeypatch):  # noqa: F811
+    cliente(conn, prueba=None)
+    monkeypatch.delenv("CEDULA_HMAC_KEY", raising=False)
+    r = pagar(api, cliente=CEDULA, monto="850")
+    assert r.status_code == 503 and "1234567" not in r.text

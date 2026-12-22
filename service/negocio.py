@@ -30,7 +30,8 @@ import dataclasses
 import logging
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
-from datetime import date
+from datetime import date, timedelta
+from decimal import Decimal
 from typing import Annotated, Any
 
 import psycopg
@@ -54,6 +55,14 @@ class AvisoEnviado(BaseModel):
     """Cuerpo de POST .../avisos/vencimiento/enviado: el `vence_el` del aviso que se mando."""
 
     vence_el: date
+
+
+class PagoNuevo(BaseModel):
+    """Cuerpo de POST /pagos. `cliente` es el codigo o la cedula (11 digitos): nunca se devuelve ni se registra en logs."""
+
+    cliente: str
+    monto: Decimal
+    fecha: date | None = None
 
 
 @contextmanager
@@ -173,6 +182,33 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             "lote": _lote_a_json(lote) if lote is not None else None,
             "motivo": motivo,
             "vence_el": vence.isoformat() if vence is not None else None,
+        }
+
+    @router.post("/pagos")
+    def registrar_pago(cuerpo: PagoNuevo) -> dict[str, Any]:
+        """Registra un pago (P39): `cliente` = codigo o cedula, `monto` en pesos y `fecha` opcional (por defecto hoy).
+        200 con lo registrado: `pago_id`, `codigo`, `nombre`, `monto`, `fecha`, `por_cedula` (n8n borra el mensaje si
+        fue por cedula), `estado_antes`/`estado_despues` (un cliente inactivo o cancelado se reactiva; un bloqueado no),
+        `precio_mensual`, `meses` (0 si el pago no llega al precio), `cubre_mes`, `vence_el` y `cubierto_hasta`.
+        404 si no existe el cliente; 409 `pago_duplicado` (mismo cliente, monto y dia); 422 monto o fecha no validos.
+        Ningun error repite la cedula."""
+        try:
+            with _base_o_503(), connect() as conn:
+                p = repo.registrar_pago(conn, cuerpo.cliente, cuerpo.monto, cuerpo.fecha)
+        except repo.ClienteNoExiste as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except repo.PagoInvalido as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except repo.PagoDuplicado as exc:
+            raise HTTPException(status_code=409, detail={
+                "motivo": "pago_duplicado", "mensaje": str(exc), "pago_id": exc.pago_id, "codigo": exc.codigo,
+                "nombre": exc.nombre, "monto": str(exc.monto), "fecha": exc.dia.isoformat()}) from exc
+        return {
+            "pago_id": p.pago_id, "codigo": p.codigo, "nombre": p.nombre, "monto": str(p.monto), "fecha": p.dia.isoformat(),
+            "por_cedula": p.por_cedula, "estado_antes": p.estado_antes, "estado_despues": p.estado_despues,
+            "precio_mensual": str(p.precio_mensual), "meses": p.meses, "cubre_mes": p.meses >= 1,
+            "vence_el": p.vence_el.isoformat() if p.vence_el is not None else None,
+            "cubierto_hasta": (p.vence_el - timedelta(days=1)).isoformat() if p.vence_el is not None else None,
         }
 
     @router.post("/lotes/hoy")

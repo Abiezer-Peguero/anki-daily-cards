@@ -6,7 +6,8 @@
     uv run python -m scripts.db_prueba crear tu@correo.com dias=2   # prueba que termina en 2 dias: cae en la ventana del aviso de vencimiento (3 dias)
     uv run python -m scripts.db_prueba borrar    # borra los dos clientes de prueba y todo lo suyo (nunca toca a otros clientes)
 
-La cedula y la clave del HMAC de aqui son inventadas: NO es la CEDULA_HMAC_KEY real (Fase 4).
+Las cedulas de aqui son inventadas (001-0000000-1 y 001-0000000-2). Se guardan con la CEDULA_HMAC_KEY de tu .env si existe, para que
+`pago <cedula> <monto>` encuentre al cliente de prueba; si no existe, con una clave de prueba.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ import sys
 from datetime import timedelta
 
 from service import db, repo, settings
+from service.cedula import clave_hmac
 from service.periodo import ZONA_NEGOCIO
 
 CODIGO = "prueba_lote"
@@ -26,6 +28,16 @@ CLIENTES = {
     CODIGO2: ("Cliente de prueba 2", "001-0000000-2"),
 }
 CLAVE_DE_PRUEBA = b"clave-solo-de-prueba-0123456789-abc"
+
+
+def _clave() -> bytes:
+    """La clave real de .env (asi `pago <cedula>` encuentra al cliente de prueba); sin ella, la de prueba."""
+    settings.load_env()
+    try:
+        return clave_hmac()
+    except settings.ConfigError:
+        return CLAVE_DE_PRUEBA
+
 N_ORACIONES = 25
 
 
@@ -38,7 +50,7 @@ def crear(email: str = EMAIL, codigo: str = CODIGO, dias: int = 7) -> int:
         hoy = conn.execute("SELECT (now() AT TIME ZONE %s)::date AS hoy", (ZONA_NEGOCIO,)).fetchone()["hoy"]
         cliente_id = repo.crear_cliente(
             conn, codigo=codigo, nombre=nombre, email=email, cedula=cedula, plan="unico",
-            clave_hmac=CLAVE_DE_PRUEBA, oraciones_por_lote=10, prueba_hasta=hoy + timedelta(days=dias),
+            clave_hmac=_clave(), oraciones_por_lote=10, prueba_hasta=hoy + timedelta(days=dias),
         )
         contenido_id = repo.crear_contenido(
             conn, cliente_id=cliente_id, titulo="Contenido de prueba", origen="texto", deck_alias="aula"

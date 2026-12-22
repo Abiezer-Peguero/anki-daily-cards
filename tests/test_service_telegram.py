@@ -58,7 +58,7 @@ def test_discards_other_chats_and_non_text_but_confirms_them():
 def test_message_fields_and_text_is_stripped():
     inbox = telegram.receive_next(FakeClient([upd(9, "  a.mp3 \n", date=1700000123)]), OP)
     assert inbox.messages == [{"update_id": 9, "chat_id": OP, "kind": "text", "text": "a.mp3", "date": 1700000123,
-                               "file_name": None, "caption": None, "problem": None}]
+                               "message_id": 9, "file_name": None, "caption": None, "problem": None}]
 
 
 def test_nothing_from_the_operator_returns_empty_and_confirms_everything():
@@ -170,7 +170,7 @@ def test_endpoint_returns_the_next_operator_message(make_api):
     assert r.status_code == 200
     assert r.json() == {"chat_id": OP, "messages": [{"update_id": 2, "chat_id": OP, "kind": "text",
                                                      "text": "prueba01__bank-loan.mp3", "date": 1700000000,
-                                                     "file_name": None, "caption": None, "problem": None,
+                                                     "message_id": 2, "file_name": None, "caption": None, "problem": None,
                                                      "match": None}], "ignored": 1}
     assert fake.calls == [(None, 100), (3, 1)] and fake.closed
 
@@ -241,8 +241,8 @@ def test_a_txt_document_is_downloaded_and_confirmed_afterwards():
     fake = FakeDocClient([doc_upd(5, caption="a014")], {"F1": SENTENCES})
     inbox = telegram.receive_next(fake, OP)
     assert inbox.messages == [{"update_id": 5, "chat_id": OP, "kind": "document", "text": SENTENCES.decode("utf-8"),
-                               "date": 1700000000, "file_name": "prueba01__bank-loan.txt", "caption": "a014",
-                               "problem": None}]
+                               "date": 1700000000, "message_id": 5, "file_name": "prueba01__bank-loan.txt",
+                               "caption": "a014", "problem": None}]
     # primero se baja, DESPUES se confirma (D5-3)
     assert fake.events == ["read", "get_file:F1", "download:documents/F1.txt", "confirm"]
 
@@ -423,3 +423,11 @@ def test_the_token_never_reaches_the_logs_when_downloading(caplog):
     client.get_file("F1")
     client.download_file("d/f.txt", 1000)
     assert "SECRETO" not in caplog.text
+
+
+def test_el_mensaje_trae_su_message_id_para_poder_borrarlo(tmp_path):
+    """P39: n8n borra el mensaje del operador que lleva una cedula; sin message_id (raro) llega None, nunca falla."""
+    assert telegram.receive_next(FakeClient([upd(7, "pago a014 850")]), OP).messages[0]["message_id"] == 7
+    sin_id = upd(8, "hoy")
+    sin_id["message"].pop("message_id")
+    assert telegram.receive_next(FakeClient([sin_id]), OP).messages[0]["message_id"] is None
