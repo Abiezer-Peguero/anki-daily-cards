@@ -57,6 +57,20 @@ class AvisoEnviado(BaseModel):
     vence_el: date
 
 
+class ClienteNuevo(BaseModel):
+    """Cuerpo de POST /clientes. La cedula nunca se devuelve ni se repite en un error."""
+
+    cedula: str
+    email: str
+    nombre: str
+    lote: int = 10
+    codigo: str | None = None
+
+
+def _bienvenida_a_json(b: repo.Bienvenida) -> dict[str, Any]:
+    return dataclasses.asdict(b)
+
+
 class PagoNuevo(BaseModel):
     """Cuerpo de POST /pagos. `cliente` es el codigo o la cedula (11 digitos): nunca se devuelve ni se registra en logs."""
 
@@ -183,6 +197,39 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             "motivo": motivo,
             "vence_el": vence.isoformat() if vence is not None else None,
         }
+
+    @router.post("/clientes")
+    def registrar_cliente(cuerpo: ClienteNuevo) -> dict[str, Any]:
+        """Registra a una persona NUEVA (P39 paso 2): plan unico y 14 dias de prueba. El codigo sale del primer nombre
+        salvo que se indique. 200 con `codigo`, `nombre`, `email`, `oraciones_por_lote`, `prueba_hasta` y `bienvenida`
+        (el correo que n8n manda: `email`, `asunto`, `texto`, `soporte`). 409 con `detail.campo` si la cedula, el correo o el
+        codigo ya los tiene otro cliente; 422 con `detail.campo` si algun dato no sirve; 503 sin CEDULA_HMAC_KEY.
+        Ningun error repite la cedula ni el correo."""
+        try:
+            with _base_o_503(), connect() as conn:
+                c = repo.registrar_cliente(
+                    conn, cedula=cuerpo.cedula, email=cuerpo.email, nombre=cuerpo.nombre, lote=cuerpo.lote, codigo=cuerpo.codigo)
+        except repo.RegistroError as exc:
+            raise HTTPException(status_code=409 if exc.duplicado else 422, detail={
+                "motivo": "dato_repetido" if exc.duplicado else "dato_no_valido", "campo": exc.campo, "mensaje": str(exc)}) from exc
+        return {
+            "cliente_id": c.cliente_id, "codigo": c.codigo, "nombre": c.nombre, "email": c.email,
+            "oraciones_por_lote": c.oraciones_por_lote, "prueba_hasta": c.prueba_hasta.isoformat(),
+            "bienvenida": _bienvenida_a_json(c.bienvenida),
+        }
+
+    @router.get("/clientes/{codigo}/bienvenida")
+    def bienvenida(codigo: CodigoCliente) -> dict[str, Any]:
+        """El correo de bienvenida de un cliente que ya existe (para reenviarlo), sin cambiar nada: `codigo`, `nombre`,
+        `email`, `asunto`, `texto` y `soporte`. 404 si no existe; 409 `sin_prueba` si no tiene prueba gratis."""
+        try:
+            with _base_o_503(), connect() as conn:
+                b = repo.bienvenida_de(conn, codigo)
+        except repo.ClienteNoExiste as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except repo.SinPrueba as exc:
+            raise HTTPException(status_code=409, detail={"motivo": "sin_prueba", "mensaje": str(exc)}) from exc
+        return _bienvenida_a_json(b)
 
     @router.post("/pagos")
     def registrar_pago(cuerpo: PagoNuevo) -> dict[str, Any]:

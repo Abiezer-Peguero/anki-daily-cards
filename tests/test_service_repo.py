@@ -1125,3 +1125,109 @@ def test_un_pago_a_un_cliente_que_no_existe_no_guarda_nada(conn, con_clave):
     with pytest.raises(repo.ClienteNoExiste):
         repo.registrar_pago(conn, "nadie", Decimal("850"))
     assert conn.execute("SELECT count(*) AS n FROM pagos").fetchone()["n"] == 0
+
+
+# ------------------------------------------------------------------ registrar clientes nuevos y su bienvenida (P39, paso 2; DF3-56)
+from service.periodo import fecha_larga  # noqa: E402
+
+CED2 = "002-7654321-0"
+
+
+def nuevo(conn, **kw):
+    datos = {"cedula": CEDULA, "email": "ana@example.com", "nombre": "Ana Pérez"}
+    datos.update(kw)
+    return repo.registrar_cliente(conn, **datos)
+
+
+def test_el_codigo_sale_del_primer_nombre_sin_tildes_ni_signos(conn):
+    for nombre, esperado in (("Ana Pérez", "ana"), ("José Ángel", "jose"), ("Müller", "muller"), ("O'Brien", "obrien"), ("李雷", "cliente"),
+                             ("  maría   luisa ", "maria")):
+        assert repo.codigo_desde_nombre(conn, nombre) == esperado, nombre
+
+
+def test_si_el_codigo_ya_existe_se_le_pone_un_numero(conn, con_clave):
+    cliente(conn, codigo="ana", cedula="003-0000000-3")
+    assert repo.codigo_desde_nombre(conn, "Ana López") == "ana2"
+    cliente(conn, codigo="ana2", cedula="004-0000000-4")
+    assert repo.codigo_desde_nombre(conn, "Ana") == "ana3"
+
+
+def test_registrar_crea_al_cliente_con_14_dias_de_prueba_y_solo_guarda_el_hmac(conn, con_clave):
+    hoy = repo.hoy(conn)
+    c = nuevo(conn, email="  Ana@Example.COM ", lote=15)
+    assert (c.codigo, c.nombre, c.email, c.oraciones_por_lote, c.prueba_hasta) == ("ana", "Ana Pérez", "ana@example.com", 15, hoy + timedelta(days=14))
+    fila = conn.execute("SELECT * FROM clientes WHERE id = %s", (c.cliente_id,)).fetchone()
+    assert (fila["estado"], fila["cedula_hmac"]) == ("activo", hmac_cedula(CEDULA, KEY))
+    assert "1234567" not in repr(dict(fila)) and "1234567" not in repr(c)
+    assert conn.execute("SELECT nombre FROM planes WHERE id = %s", (fila["plan_id"],)).fetchone()["nombre"] == "unico"
+    assert repo.vence_el(conn, c.cliente_id) == hoy + timedelta(days=15)  # la prueba cubre hasta hoy + 14 (vence el siguiente)
+
+
+def test_el_lote_por_defecto_es_10_y_el_codigo_se_puede_indicar(conn, con_clave):
+    c = nuevo(conn, codigo="Ana_M")
+    assert (c.codigo, c.oraciones_por_lote) == ("ana_m", 10)
+
+
+def test_el_correo_de_bienvenida_lleva_nombre_fecha_y_no_deja_llaves(conn, con_clave):
+    c = nuevo(conn)
+    b = c.bienvenida
+    assert (b.codigo, b.nombre, b.email, b.asunto, b.soporte) == ("ana", "Ana Pérez", "ana@example.com", "Bienvenido/a a tus tarjetas Anki", None)
+    assert b.texto.startswith("Hola Ana Pérez. Te damos la bienvenida a tus tarjetas Anki.")
+    assert f"Tu prueba gratuita cubre hasta el {fecha_larga(c.prueba_hasta)}." in b.texto
+    assert "enlace del video de YouTube" in b.texto and "respondiendo a este mismo correo" in b.texto
+    assert "comprobante al correo de soporte" in b.texto and "escríbenos" not in b.texto  # sin soporte cargado no hay pie
+    assert "{" not in b.texto and "}" not in b.texto
+
+
+def test_con_correo_de_soporte_la_bienvenida_termina_con_el_pie(conn, con_clave):
+    conn.execute("INSERT INTO mensajes (clave, texto) VALUES ('correo_soporte', 'ayuda@example.com')")
+    b = nuevo(conn).bienvenida
+    assert b.soporte == "ayuda@example.com"
+    assert b.texto.endswith("\n\nSi tienes algún problema o duda, escríbenos a ayuda@example.com.")
+
+
+def test_la_bienvenida_de_un_cliente_existente_se_puede_pedir_otra_vez(conn, con_clave):
+    c = nuevo(conn)
+    assert repo.bienvenida_de(conn, " ANA ") == c.bienvenida
+    with pytest.raises(repo.ClienteNoExiste):
+        repo.bienvenida_de(conn, "nadie")
+    cliente(conn, codigo="sinprueba", cedula="003-0000000-3", prueba=None)
+    with pytest.raises(repo.SinPrueba):
+        repo.bienvenida_de(conn, "sinprueba")
+
+
+@pytest.mark.parametrize("kw, campo, duplicado", [
+    ({"cedula": "001-1234567"}, "cedula", False), ({"email": "sin-arroba"}, "email", False), ({"lote": 0}, "lote", False),
+    ({"lote": 301}, "lote", False), ({"nombre": "   "}, "nombre", False), ({"nombre": "x" * 101}, "nombre", False),
+    ({"codigo": "an a"}, "codigo", False), ({"codigo": "00112345678"}, "codigo", False),
+])
+def test_un_dato_no_valido_dice_cual_campo_y_no_guarda_nada(conn, con_clave, kw, campo, duplicado):
+    with pytest.raises(repo.RegistroError) as exc:
+        nuevo(conn, **kw)
+    assert (exc.value.campo, exc.value.duplicado) == (campo, duplicado)
+    assert "1234567" not in str(exc.value) and "example.com" not in str(exc.value)
+    assert conn.execute("SELECT count(*) AS n FROM clientes").fetchone()["n"] == 0
+
+
+def test_cedula_correo_o_codigo_repetidos_se_rechazan_sin_repetir_el_valor(conn, con_clave):
+    nuevo(conn)
+    for kw, campo in (({"email": "otro@example.com"}, "cedula"), ({"cedula": CED2}, "email"), ({"cedula": CED2, "email": "otro@example.com", "codigo": "ana"}, "codigo")):
+        with pytest.raises(repo.RegistroError) as exc:
+            nuevo(conn, **kw)
+        assert (exc.value.campo, exc.value.duplicado) == (campo, True)
+        assert "1234567" not in str(exc.value) and "ana@example.com" not in str(exc.value)
+    assert conn.execute("SELECT count(*) AS n FROM clientes").fetchone()["n"] == 1
+
+
+def test_registrar_sin_la_clave_es_un_error_de_configuracion(conn, monkeypatch):
+    monkeypatch.delenv("CEDULA_HMAC_KEY", raising=False)
+    with pytest.raises(ConfigError):
+        nuevo(conn)
+    assert conn.execute("SELECT count(*) AS n FROM clientes").fetchone()["n"] == 0
+
+
+def test_el_cliente_registrado_se_encuentra_por_cedula_y_su_primer_pago_suma_un_mes_despues_de_la_prueba(conn, con_clave):
+    c = nuevo(conn)
+    p = repo.registrar_pago(conn, CEDULA, Decimal("850"))
+    assert (p.codigo, p.por_cedula) == ("ana", True)
+    assert p.vence_el == sumar_meses(c.prueba_hasta + timedelta(days=1), 1)  # el mes se cuenta despues de la prueba (DF3-34)

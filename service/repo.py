@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 import re
+import unicodedata
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
@@ -37,9 +38,10 @@ _CHECK_CAMPO = {
 class RegistroError(Exception):
     """No se pudo registrar al cliente. `campo` dice cual dato fallo (codigo, email, cedula, plan, ...)."""
 
-    def __init__(self, campo: str, mensaje: str) -> None:
+    def __init__(self, campo: str, mensaje: str, duplicado: bool = False) -> None:
         super().__init__(mensaje)
         self.campo = campo
+        self.duplicado = duplicado  # True si ese dato ya lo tiene otro cliente
 
 
 class ClienteNoExiste(LookupError):
@@ -60,6 +62,10 @@ class AvisoYaEnviado(Exception):
 
 class AvisoNoVigente(Exception):
     """Ese aviso ya no corresponde: el cliente no esta activo, esta fuera de la ventana o su periodo cambio (DF3-49)."""
+
+
+class SinPrueba(Exception):
+    """El cliente no tiene prueba gratis (no hay fecha en que termine): no hay bienvenida que mandar (DF3-56)."""
 
 
 class PagoInvalido(ValueError):
@@ -136,7 +142,7 @@ def crear_cliente(
             ).fetchone()
     except errors.UniqueViolation as exc:
         campo = _UNIQUE_CAMPO.get(exc.diag.constraint_name or "", "desconocido")
-        raise RegistroError(campo, f"Ya existe un cliente con ese dato ({campo}).") from None
+        raise RegistroError(campo, f"Ya existe un cliente con ese dato ({campo}).", duplicado=True) from None
     except errors.CheckViolation as exc:
         campo = _CHECK_CAMPO.get(exc.diag.constraint_name or "", "desconocido")
         raise RegistroError(campo, f"Valor no valido ({campo}).") from None
@@ -626,6 +632,94 @@ def registrar_pago(
         pago_id=pago["id"], codigo=cli["codigo"], nombre=cli["nombre"], monto=monto, dia=dia, por_cedula=por_cedula,
         estado_antes=cli["estado"], estado_despues=estado_despues, precio_mensual=precio, meses=int(monto // precio),
         vence_el=_vence_el(conn, cli["id"]),
+    )
+
+
+# ------------------------------------------------------------------ registrar clientes nuevos (P39, paso 2; DF3-56)
+PRUEBA_DIAS = 14  # toda persona registrada con `registrar` tiene 14 dias de prueba gratis: no cambia (DF3-56)
+LOTE_MINIMO, LOTE_MAXIMO = 1, 300  # 300 = el limite de lineas de POST /jobs/armar
+NOMBRE_MAXIMO = 100
+
+
+@dataclass(frozen=True)
+class Bienvenida:
+    """El correo de bienvenida de un cliente: lo manda n8n. El texto ya lleva el nombre, la fecha y el pie de soporte."""
+
+    codigo: str
+    nombre: str
+    email: str
+    asunto: str
+    texto: str
+    soporte: str | None
+
+
+@dataclass(frozen=True)
+class ClienteRegistrado:
+    cliente_id: int
+    codigo: str
+    nombre: str
+    email: str
+    oraciones_por_lote: int
+    prueba_hasta: date
+    bienvenida: Bienvenida
+
+
+def codigo_desde_nombre(conn: psycopg.Connection[Any], nombre: str) -> str:
+    """Codigo libre a partir del primer nombre: minusculas, sin tildes ni signos; si ya existe, con numero (ana, ana2, ana3)."""
+    primero = nombre.split()[0] if nombre.split() else ""
+    base = re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", primero).encode("ascii", "ignore").decode().lower())[:40]
+    base = base or "cliente"
+    candidato, n = base, 1
+    while conn.execute("SELECT 1 FROM clientes WHERE codigo = %s", (candidato,)).fetchone() is not None:
+        n += 1
+        candidato = f"{base}{n}"
+    return candidato
+
+
+def bienvenida_de(conn: psycopg.Connection[Any], codigo: str) -> Bienvenida:
+    """El correo de bienvenida de un cliente que ya existe (con la fecha en que termina su prueba). Solo lectura.
+    Lanza ClienteNoExiste, o SinPrueba si el cliente no tiene prueba gratis."""
+    fila = conn.execute(
+        "SELECT codigo, nombre, email, prueba_hasta FROM clientes WHERE codigo = %s", (codigo.strip().lower(),)
+    ).fetchone()
+    if fila is None:
+        raise ClienteNoExiste("No existe ese cliente.")
+    if fila["prueba_hasta"] is None:
+        raise SinPrueba("Ese cliente no tiene prueba gratis: no hay bienvenida que mandar.")
+    texto = mensaje(conn, "bienvenida_cuerpo", fila["nombre"], fecha_larga(fila["prueba_hasta"]))
+    soporte = correo_soporte(conn)
+    return Bienvenida(
+        codigo=fila["codigo"], nombre=fila["nombre"], email=fila["email"], asunto=mensaje(conn, "bienvenida_asunto", fila["nombre"]),
+        texto=con_pie_de_soporte(conn, texto, soporte), soporte=soporte,
+    )
+
+
+def registrar_cliente(
+    conn: psycopg.Connection[Any], *, cedula: str, email: str, nombre: str, lote: int = 10, codigo: str | None = None,
+    hoy: date | None = None,
+) -> ClienteRegistrado:
+    """Registra a una persona NUEVA con el plan unico y 14 dias de prueba gratis (DF3-56) y arma su correo de bienvenida.
+
+    El codigo sale del primer nombre (con numero si ya existe) salvo que se indique. La cedula se guarda solo como HMAC.
+    Lanza RegistroError con el campo que fallo (nunca repite el valor) y ConfigError si falta CEDULA_HMAC_KEY.
+    """
+    nombre = " ".join(nombre.split())
+    if not nombre or len(nombre) > NOMBRE_MAXIMO:
+        raise RegistroError("nombre", f"El nombre debe tener de 1 a {NOMBRE_MAXIMO} caracteres.")
+    if not LOTE_MINIMO <= lote <= LOTE_MAXIMO:
+        raise RegistroError("lote", f"El lote debe ser de {LOTE_MINIMO} a {LOTE_MAXIMO} oraciones.")
+    if codigo is not None and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", codigo.strip()) is None:
+        raise RegistroError("codigo", "El codigo solo puede tener letras, numeros, _ y -, hasta 64.")
+    dia = hoy or _hoy(conn)
+    codigo_final = codigo.strip().lower() if codigo is not None else codigo_desde_nombre(conn, nombre)
+    cid = crear_cliente(
+        conn, codigo=codigo_final, nombre=nombre, email=email, cedula=cedula, plan="unico", clave_hmac=clave_hmac(),
+        oraciones_por_lote=lote, prueba_hasta=dia + timedelta(days=PRUEBA_DIAS),
+    )
+    fila = conn.execute("SELECT codigo, nombre, email, oraciones_por_lote, prueba_hasta FROM clientes WHERE id = %s", (cid,)).fetchone()
+    return ClienteRegistrado(
+        cliente_id=cid, codigo=fila["codigo"], nombre=fila["nombre"], email=fila["email"],
+        oraciones_por_lote=fila["oraciones_por_lote"], prueba_hasta=fila["prueba_hasta"], bienvenida=bienvenida_de(conn, fila["codigo"]),
     )
 
 

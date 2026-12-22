@@ -949,3 +949,67 @@ def test_buscar_por_cedula_sin_la_clave_es_503_sin_repetir_la_cedula(api, conn, 
     monkeypatch.delenv("CEDULA_HMAC_KEY", raising=False)
     r = pagar(api, cliente=CEDULA, monto="850")
     assert r.status_code == 503 and "1234567" not in r.text
+
+
+# ------------------------------------------------------------------ POST /clientes y GET .../bienvenida (P39, paso 2; DF3-56)
+def registrar(api, headers=HEADERS, **cuerpo):
+    datos = {"cedula": CEDULA, "email": "ana@example.com", "nombre": "Ana Pérez"}
+    datos.update(cuerpo)
+    return api.post("/clientes", headers=headers, json=datos)
+
+
+def test_registrar_pide_la_api_key(api, con_clave):
+    for headers in ({}, {"X-API-Key": "otra"}):
+        assert registrar(api, headers=headers).status_code == 401
+        assert api.get("/clientes/ana/bienvenida", headers=headers).status_code == 401
+
+
+def test_registrar_devuelve_el_cliente_y_su_correo_de_bienvenida_sin_la_cedula(api, conn, con_clave):  # noqa: F811
+    r = registrar(api, lote=15)
+    assert r.status_code == 200 and "1234567" not in r.text
+    j = r.json()
+    hoy = repo.hoy(conn)
+    assert (j["codigo"], j["nombre"], j["email"], j["oraciones_por_lote"], j["prueba_hasta"]) == ("ana", "Ana Pérez", "ana@example.com", 15, (hoy + timedelta(days=14)).isoformat())
+    b = j["bienvenida"]
+    assert set(b) == {"codigo", "nombre", "email", "asunto", "texto", "soporte"} and b["soporte"] is None
+    assert b["asunto"] == "Bienvenido/a a tus tarjetas Anki" and b["email"] == "ana@example.com" and "Hola Ana Pérez." in b["texto"]
+    assert conn.execute("SELECT count(*) AS n FROM clientes").fetchone()["n"] == 1
+
+
+def test_registrar_con_soporte_cargado_lo_incluye(api, conn, con_clave):  # noqa: F811
+    conn.execute("INSERT INTO mensajes (clave, texto) VALUES ('correo_soporte', 'ayuda@example.com')")
+    b = registrar(api).json()["bienvenida"]
+    assert b["soporte"] == "ayuda@example.com" and b["texto"].endswith("escríbenos a ayuda@example.com.")
+
+
+def test_registrar_con_datos_repetidos_es_409_con_el_campo_y_sin_repetir_valores(api, conn, con_clave):  # noqa: F811
+    registrar(api)
+    for cuerpo, campo in (({"email": "otro@example.com"}, "cedula"), ({"cedula": "002-7654321-0"}, "email")):
+        r = registrar(api, **cuerpo)
+        assert r.status_code == 409 and "1234567" not in r.text and "7654321" not in r.text
+        assert (r.json()["detail"]["motivo"], r.json()["detail"]["campo"]) == ("dato_repetido", campo)
+    assert conn.execute("SELECT count(*) AS n FROM clientes").fetchone()["n"] == 1
+
+
+def test_registrar_con_un_dato_no_valido_es_422_con_el_campo(api, conn, con_clave):  # noqa: F811
+    for cuerpo, campo in (({"cedula": "001-1234567"}, "cedula"), ({"lote": 0}, "lote"), ({"nombre": " "}, "nombre"), ({"codigo": "a b"}, "codigo")):
+        r = registrar(api, **cuerpo)
+        assert r.status_code == 422 and r.json()["detail"]["campo"] == campo, cuerpo
+        assert "1234567" not in r.text  # una cedula mal escrita tampoco se repite
+    assert conn.execute("SELECT count(*) AS n FROM clientes").fetchone()["n"] == 0
+
+
+def test_registrar_sin_la_clave_es_503_sin_repetir_la_cedula(api, conn, monkeypatch):  # noqa: F811
+    monkeypatch.delenv("CEDULA_HMAC_KEY", raising=False)
+    r = registrar(api)
+    assert r.status_code == 503 and "1234567" not in r.text
+
+
+def test_pedir_la_bienvenida_de_un_cliente_existente(api, conn, con_clave):  # noqa: F811
+    nuevo = registrar(api).json()["bienvenida"]
+    r = api.get("/clientes/ANA/bienvenida", headers=HEADERS)
+    assert r.status_code == 200 and r.json() == nuevo
+    assert api.get("/clientes/nadie/bienvenida", headers=HEADERS).status_code == 404
+    cliente(conn, codigo="sinprueba", cedula="003-0000000-3", prueba=None)
+    r = api.get("/clientes/sinprueba/bienvenida", headers=HEADERS)
+    assert r.status_code == 409 and r.json()["detail"]["motivo"] == "sin_prueba"
