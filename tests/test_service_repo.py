@@ -825,7 +825,7 @@ def test_el_aviso_de_la_prueba_trae_asunto_texto_fecha_y_datos_de_pago(conn):
     assert (aviso.vence_el, aviso.cubierto_hasta) == (date(2026, 12, 26), FIN_PRUEBA)
     assert aviso.asunto == "Vencimiento de capa gratuita Anki"
     assert aviso.texto.startswith("Hola Cliente luis. Tu prueba gratuita de tarjetas Anki cubre hasta el 25 de diciembre de 2026.")
-    assert aviso.texto.endswith("Escríbenos para recibir los datos de pago.")
+    assert aviso.texto.endswith("Escríbenos para recibir los datos de pago.\n\n" + COMPROBANTE)
     assert "{" not in aviso.texto and "}" not in aviso.texto
 
 
@@ -932,7 +932,8 @@ def test_los_datos_de_pago_se_editan_en_la_base_y_llegan_a_todos_los_avisos(conn
     cliente(conn, "luis", prueba=FIN_PRUEBA)
     conn.execute("UPDATE mensajes SET texto = 'Banco X, cuenta 000 a nombre de Fulano. Gracias, {nombre}.' WHERE clave = 'datos_de_pago'")
     (aviso,) = repo.avisos_de_vencimiento(conn, date(2026, 12, 24))
-    assert aviso.texto.endswith("Banco X, cuenta 000 a nombre de Fulano. Gracias, Cliente luis.")
+    assert "Banco X, cuenta 000 a nombre de Fulano. Gracias, Cliente luis." in aviso.texto
+    assert aviso.texto.endswith(COMPROBANTE)
 
 
 def test_un_mensaje_con_fecha_sin_dar_la_fecha_es_un_error_y_no_manda_la_llave(conn):
@@ -968,3 +969,19 @@ def test_el_pie_de_soporte_no_reinterpreta_llaves_ni_cambia_el_texto_sin_soporte
     assert repo.con_pie_de_soporte(conn, "Hola.", None) == "Hola."
     assert repo.con_pie_de_soporte(conn, "Hola.", "a@b.co").endswith("escríbenos a a@b.co.")
     assert repo.con_pie_de_soporte(conn, "Hola.", "{nombre}@b.co").endswith("escríbenos a {nombre}@b.co.")
+
+
+# ------------------------------------------------------------------ comprobante de pago en los avisos (DF3-53)
+COMPROBANTE = "Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al final de este correo."
+
+
+def test_el_aviso_pide_el_comprobante_despues_de_los_datos_de_pago(conn):
+    cliente(conn, "luis", prueba=FIN_PRUEBA)
+    (aviso,) = repo.avisos_de_vencimiento(conn, date(2026, 12, 24))
+    assert aviso.texto.endswith("\n\n" + COMPROBANTE)
+    assert aviso.texto.index("Escríbenos para recibir los datos de pago.") < aviso.texto.index(COMPROBANTE)
+
+
+def test_el_aviso_del_plan_pagado_tambien_pide_el_comprobante(conn):
+    assert repo.mensaje(conn, "aviso_pago_cuerpo", "Ana", "26 de diciembre de 2026").endswith("\n\n" + COMPROBANTE)
+    assert repo.mensaje(conn, "aviso_prueba_cuerpo", "Ana", "26 de diciembre de 2026").endswith("\n\n" + COMPROBANTE)

@@ -116,11 +116,15 @@ INSERT INTO mensajes (clave, texto) VALUES
     ('aviso_prueba_asunto',
      'Vencimiento de capa gratuita Anki'),
     ('aviso_prueba_cuerpo',
-     'Hola {nombre}. Tu prueba gratuita de tarjetas Anki cubre hasta el {fecha}. Para seguir recibiéndolas sin interrupción, haz tu pago antes de esa fecha. {datos_de_pago}'),
+     'Hola {nombre}. Tu prueba gratuita de tarjetas Anki cubre hasta el {fecha}. Para seguir recibiéndolas sin interrupción, haz tu pago antes de esa fecha. {datos_de_pago}
+
+Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al final de este correo.'),
     ('aviso_pago_asunto',
      'Vencimiento de tu plan Anki'),
     ('aviso_pago_cuerpo',
-     'Hola {nombre}. Tu plan de tarjetas Anki cubre hasta el {fecha}. Para seguir recibiéndolas sin interrupción, renueva tu pago antes de esa fecha. {datos_de_pago}'),
+     'Hola {nombre}. Tu plan de tarjetas Anki cubre hasta el {fecha}. Para seguir recibiéndolas sin interrupción, renueva tu pago antes de esa fecha. {datos_de_pago}
+
+Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al final de este correo.'),
     ('soporte_pie',
      'Si tienes algún problema o duda, escríbenos a {soporte}.');
 
