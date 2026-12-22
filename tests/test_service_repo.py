@@ -972,7 +972,7 @@ def test_el_pie_de_soporte_no_reinterpreta_llaves_ni_cambia_el_texto_sin_soporte
 
 
 # ------------------------------------------------------------------ comprobante de pago en los avisos (DF3-53)
-COMPROBANTE = "Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al final de este correo."
+COMPROBANTE = "Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al final de este correo, e indica en el mensaje tu nombre completo y tu cédula."
 
 
 def test_el_aviso_pide_el_comprobante_despues_de_los_datos_de_pago(conn):
