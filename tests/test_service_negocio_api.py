@@ -870,6 +870,7 @@ def test_los_avisos_llevan_el_correo_de_soporte_al_final(api, conn, en_ventana):
 
 # ------------------------------------------------------------------ POST /pagos (P39, paso 1)
 CEDULA = "001-1234567-8"
+CED2_API = "002-7654321-0"
 
 
 @pytest.fixture
@@ -1094,3 +1095,22 @@ def test_por_correo_que_no_es_de_ningun_cliente_responde_200_no_encontrado(api, 
     cliente(conn, "ana", cedula=CEDULA, email="ana@example.com")
     r = por_correo(api, correo="otro@example.com")
     assert r.status_code == 200 and r.json() == {"encontrado": False}
+
+
+# ------------------------------------------------------------------ confirmacion de pago en POST /pagos (DF3-60)
+def test_pagos_devuelve_la_confirmacion_para_mandarla_al_cliente(api, conn, con_clave):  # noqa: F811
+    cliente(conn, prueba=None)
+    conn.execute("UPDATE clientes SET email = 'ana@example.com' WHERE codigo = 'cristofer'")
+    conn.execute("INSERT INTO mensajes (clave, texto) VALUES ('correo_soporte', 'ayuda@example.com')")
+    j = pagar(api, cliente=CEDULA, monto="850").json()
+    c = j["confirmacion"]
+    assert set(c) == {"codigo", "nombre", "email", "asunto", "texto", "soporte"} and "1234567" not in str(j)
+    assert (c["codigo"], c["email"], c["asunto"], c["soporte"]) == ("cristofer", "ana@example.com", "Recibimos tu pago", "ayuda@example.com")
+    assert f"cubre hasta el " in c["texto"] and c["texto"].endswith("escríbenos a ayuda@example.com.")
+
+
+def test_pagos_sin_confirmacion_si_no_cubre_un_mes_o_sigue_bloqueado(api, conn, con_clave):  # noqa: F811
+    cliente(conn, prueba=None)
+    assert pagar(api, cliente="cristofer", monto="500").json()["confirmacion"] is None
+    cliente(conn, "bloq", cedula=CED2_API, prueba=None, estado="bloqueado")
+    assert pagar(api, cliente="bloq", monto="850").json()["confirmacion"] is None

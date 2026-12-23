@@ -544,6 +544,18 @@ DIAS_ATRAS_MAXIMO = 366  # una fecha mas vieja se toma como error de tecleo
 
 
 @dataclass(frozen=True)
+class ConfirmacionPago:
+    """El correo «Recibimos tu pago» que n8n manda al cliente (DF3-60): ya lleva el nombre, la fecha y el pie de soporte."""
+
+    codigo: str
+    nombre: str
+    email: str
+    asunto: str
+    texto: str
+    soporte: str | None
+
+
+@dataclass(frozen=True)
 class PagoRegistrado:
     """Lo que paso al registrar un pago: sin la cedula (nunca se devuelve ni se guarda)."""
 
@@ -558,6 +570,7 @@ class PagoRegistrado:
     precio_mensual: Decimal
     meses: int  # meses que cubre este pago (0 si es menor al precio: no suma cobertura, DF3-34)
     vence_el: date | None  # primer dia sin cobertura despues de este pago
+    confirmacion: ConfirmacionPago | None = None  # None si el pago no cubre un mes o el cliente sigue bloqueado: no se le escribe
 
 
 def cliente_por_identificador(conn: psycopg.Connection[Any], identificador: str, *, bloquear: bool = False) -> tuple[Any, bool]:
@@ -568,12 +581,12 @@ def cliente_por_identificador(conn: psycopg.Connection[Any], identificador: str,
     candado = " FOR UPDATE" if bloquear else ""
     if por_cedula:
         fila = conn.execute(
-            "SELECT id, codigo, nombre, estado, plan_id FROM clientes WHERE cedula_hmac = %s" + candado,
+            "SELECT id, codigo, nombre, email, estado, plan_id FROM clientes WHERE cedula_hmac = %s" + candado,
             (hmac_cedula(texto, clave_hmac()),),
         ).fetchone()
     else:
         fila = conn.execute(
-            "SELECT id, codigo, nombre, estado, plan_id FROM clientes WHERE codigo = %s" + candado, (texto.lower(),)
+            "SELECT id, codigo, nombre, email, estado, plan_id FROM clientes WHERE codigo = %s" + candado, (texto.lower(),)
         ).fetchone()
     if fila is None:
         raise ClienteNoExiste("No existe ese cliente.")
@@ -624,10 +637,20 @@ def registrar_pago(
         conn.execute("UPDATE clientes SET estado = 'activo' WHERE id = %s", (cli["id"],))
         estado_despues = "activo"
     precio = conn.execute("SELECT precio_mensual FROM planes WHERE id = %s", (cli["plan_id"],)).fetchone()["precio_mensual"]
+    meses = int(monto // precio)
+    vence = _vence_el(conn, cli["id"])
+    confirmacion = None
+    if meses >= 1 and estado_despues != "bloqueado" and vence is not None:
+        soporte = correo_soporte(conn)
+        texto = mensaje(conn, "pago_cuerpo", cli["nombre"], fecha_larga(vence - timedelta(days=1)))
+        confirmacion = ConfirmacionPago(
+            codigo=cli["codigo"], nombre=cli["nombre"], email=cli["email"], asunto=mensaje(conn, "pago_asunto", cli["nombre"]),
+            texto=con_pie_de_soporte(conn, texto, soporte), soporte=soporte,
+        )
     return PagoRegistrado(
         pago_id=pago["id"], codigo=cli["codigo"], nombre=cli["nombre"], monto=monto, dia=dia, por_cedula=por_cedula,
-        estado_antes=cli["estado"], estado_despues=estado_despues, precio_mensual=precio, meses=int(monto // precio),
-        vence_el=_vence_el(conn, cli["id"]),
+        estado_antes=cli["estado"], estado_despues=estado_despues, precio_mensual=precio, meses=meses, vence_el=vence,
+        confirmacion=confirmacion,
     )
 
 

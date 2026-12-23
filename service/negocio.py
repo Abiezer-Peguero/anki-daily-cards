@@ -284,7 +284,9 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
         """Registra un pago (P39): `cliente` = codigo o cedula, `monto` en pesos y `fecha` opcional (por defecto hoy).
         200 con lo registrado: `pago_id`, `codigo`, `nombre`, `monto`, `fecha`, `por_cedula` (n8n borra el mensaje si
         fue por cedula), `estado_antes`/`estado_despues` (un cliente inactivo o cancelado se reactiva; un bloqueado no),
-        `precio_mensual`, `meses` (0 si el pago no llega al precio), `cubre_mes`, `vence_el` y `cubierto_hasta`.
+        `precio_mensual`, `meses` (0 si el pago no llega al precio), `cubre_mes`, `vence_el`, `cubierto_hasta` y `confirmacion` (el correo
+        «Recibimos tu pago» que n8n manda al cliente: `email`, `asunto`, `texto`, `soporte`; null si el pago no cubre un mes o el cliente
+        sigue bloqueado, DF3-60).
         404 si no existe el cliente; 409 `pago_duplicado` (mismo cliente, monto y dia); 422 monto o fecha no validos.
         Ningun error repite la cedula."""
         try:
@@ -304,6 +306,7 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             "precio_mensual": str(p.precio_mensual), "meses": p.meses, "cubre_mes": p.meses >= 1,
             "vence_el": p.vence_el.isoformat() if p.vence_el is not None else None,
             "cubierto_hasta": (p.vence_el - timedelta(days=1)).isoformat() if p.vence_el is not None else None,
+            "confirmacion": dataclasses.asdict(p.confirmacion) if p.confirmacion is not None else None,
         }
 
     @router.post("/lotes/hoy")

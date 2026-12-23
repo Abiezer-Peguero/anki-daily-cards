@@ -1336,3 +1336,49 @@ def test_se_encuentra_al_cliente_por_su_correo_sin_importar_mayusculas_ni_espaci
 def test_el_resultado_de_buscar_por_correo_no_trae_la_cedula(conn, con_clave):
     cliente(conn, "ana", cedula=CEDULA, email="ana@example.com")
     assert "1234567" not in repr(repo.cliente_por_correo(conn, "ana@example.com"))
+
+
+# ------------------------------------------------------------------ correo de confirmacion de pago (DF3-60)
+def test_un_pago_que_cubre_un_mes_trae_el_correo_de_confirmacion(conn, con_clave):
+    cliente(conn, prueba=None)
+    conn.execute("UPDATE clientes SET email = 'ana@example.com' WHERE codigo = 'cristofer'")
+    p = repo.registrar_pago(conn, "cristofer", Decimal("850"))
+    c = p.confirmacion
+    assert (c.codigo, c.nombre, c.email, c.asunto, c.soporte) == ("cristofer", "Cliente cristofer", "ana@example.com", "Recibimos tu pago", None)
+    assert c.texto == (f"Hola Cliente cristofer. Recibimos tu pago. Tu plan de tarjetas Anki cubre hasta el {fecha_larga(p.vence_el - timedelta(days=1))}. "
+                       "Seguirás recibiendo tus tarjetas de lunes a sábado. Gracias por tu confianza.")
+    assert "{" not in c.texto and "1234567" not in repr(p)
+
+
+def test_la_confirmacion_dice_hasta_cuando_cubre_con_varios_meses_y_lleva_el_pie_de_soporte(conn, con_clave):
+    cliente(conn, prueba=None)
+    conn.execute("INSERT INTO mensajes (clave, texto) VALUES ('correo_soporte', 'ayuda@example.com')")
+    p = repo.registrar_pago(conn, "cristofer", Decimal("1700"))
+    assert p.meses == 2 and f"cubre hasta el {fecha_larga(p.vence_el - timedelta(days=1))}." in p.confirmacion.texto
+    assert p.confirmacion.soporte == "ayuda@example.com" and p.confirmacion.texto.endswith("escríbenos a ayuda@example.com.")
+
+
+def test_un_pago_menor_al_precio_no_manda_confirmacion(conn, con_clave):
+    cliente(conn, prueba=None)
+    assert repo.registrar_pago(conn, "cristofer", Decimal("500")).confirmacion is None
+
+
+def test_un_cliente_bloqueado_no_recibe_confirmacion_pero_uno_reactivado_si(conn, con_clave):
+    cliente(conn, "bloq", cedula=CED2, prueba=None, estado="bloqueado")
+    assert repo.registrar_pago(conn, "bloq", Decimal("850")).confirmacion is None
+    cliente(conn, "canc", cedula="003-0000000-3", prueba=None, estado="cancelado")
+    p = repo.registrar_pago(conn, "canc", Decimal("850"))
+    assert p.estado_despues == "activo" and p.confirmacion is not None and p.confirmacion.codigo == "canc"
+
+
+def test_el_pago_repetido_no_manda_otra_confirmacion(conn, con_clave):
+    cliente(conn, prueba=None)
+    repo.registrar_pago(conn, "cristofer", Decimal("850"))
+    with pytest.raises(repo.PagoDuplicado):
+        repo.registrar_pago(conn, "cristofer", Decimal("850"))
+
+
+def test_un_pago_menor_al_precio_no_confirma_ni_con_la_prueba_vigente(conn, con_clave):
+    cliente(conn)  # tiene prueba gratis vigente: hay cobertura aunque el pago no sume nada
+    p = repo.registrar_pago(conn, "cristofer", Decimal("500"))
+    assert p.vence_el is not None and p.meses == 0 and p.confirmacion is None
