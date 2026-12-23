@@ -1011,5 +1011,63 @@ def test_pedir_la_bienvenida_de_un_cliente_existente(api, conn, con_clave):  # n
     assert r.status_code == 200 and r.json() == nuevo
     assert api.get("/clientes/nadie/bienvenida", headers=HEADERS).status_code == 404
     cliente(conn, codigo="sinprueba", cedula="003-0000000-3", prueba=None)
-    r = api.get("/clientes/sinprueba/bienvenida", headers=HEADERS)
-    assert r.status_code == 409 and r.json()["detail"]["motivo"] == "sin_prueba"
+    r = api.get("/clientes/sinprueba/bienvenida", headers=HEADERS)  # sin prueba: la version de quien paga (DF3-57)
+    assert r.status_code == 200 and "prueba gratuita" not in r.json()["texto"]
+
+
+# ------------------------------------------------------------------ registrar sin prueba y POST /clientes/cambios (DF3-57)
+def cambiar(api, headers=HEADERS, **cuerpo):
+    return api.post("/clientes/cambios", headers=headers, json=cuerpo)
+
+
+def test_registrar_sin_prueba_devuelve_prueba_hasta_nulo(api, conn, con_clave):  # noqa: F811
+    j = registrar(api, con_prueba=False).json()
+    assert j["prueba_hasta"] is None and "prueba gratuita" not in j["bienvenida"]["texto"]
+    assert registrar(api, cedula="002-7654321-0", email="otro@example.com", nombre="Pedro").json()["prueba_hasta"] is not None
+
+
+def test_cambiar_pide_la_api_key(api, con_clave):
+    for headers in ({}, {"X-API-Key": "otra"}):
+        assert cambiar(api, headers=headers, cliente="ana", lote=5).status_code == 401
+
+
+def test_cambiar_lote_y_nombre(api, conn, con_clave):  # noqa: F811
+    registrar(api)
+    r = cambiar(api, cliente="ANA", lote=15, nombre="Ana María")
+    assert r.status_code == 200
+    assert r.json() == {"codigo": "ana", "nombre": "Ana María", "por_cedula": False, "bienvenida": None,
+                        "cambios": {"lote": {"antes": 10, "despues": 15}, "nombre": {"antes": "Ana Pérez", "despues": "Ana María"}}}
+
+
+def test_cambiar_el_correo_por_cedula_trae_la_bienvenida_sin_la_cedula(api, conn, con_clave):  # noqa: F811
+    registrar(api)
+    r = cambiar(api, cliente=CEDULA, correo="Nuevo@Example.com")
+    j = r.json()
+    assert r.status_code == 200 and j["por_cedula"] is True and "1234567" not in r.text
+    assert j["cambios"] == {"correo": {"antes": "ana@example.com", "despues": "nuevo@example.com"}}
+    assert j["bienvenida"]["email"] == "nuevo@example.com" and j["bienvenida"]["codigo"] == "ana"
+
+
+def test_cambiar_sin_cambios_reales_devuelve_cambios_vacios(api, conn, con_clave):  # noqa: F811
+    registrar(api)
+    j = cambiar(api, cliente="ana", lote=10).json()
+    assert j["cambios"] == {} and j["bienvenida"] is None
+
+
+def test_cambiar_errores_sin_repetir_cedula_ni_correos(api, conn, con_clave):  # noqa: F811
+    registrar(api)
+    registrar(api, cedula="002-7654321-0", email="otro@example.com", nombre="Pedro")
+    casos = [({"cliente": "ana", "correo": "otro@example.com"}, 409, "email"), ({"cliente": "ana", "lote": 0}, 422, "lote"),
+             ({"cliente": "ana"}, 422, "cambios"), ({"cliente": CEDULA, "correo": "malo"}, 422, "email")]
+    for cuerpo, estado, campo in casos:
+        r = cambiar(api, **cuerpo)
+        assert r.status_code == estado and r.json()["detail"]["campo"] == campo, cuerpo
+        assert "1234567" not in r.text and "otro@example.com" not in r.text
+    r = cambiar(api, cliente="002-0000000-0", lote=5)
+    assert r.status_code == 404 and "0000000" not in r.text
+
+
+def test_cambiar_por_cedula_sin_la_clave_es_503(api, conn, monkeypatch):  # noqa: F811
+    monkeypatch.delenv("CEDULA_HMAC_KEY", raising=False)
+    r = cambiar(api, cliente=CEDULA, lote=5)
+    assert r.status_code == 503 and "1234567" not in r.text

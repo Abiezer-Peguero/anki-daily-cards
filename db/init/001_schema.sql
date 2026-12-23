@@ -136,7 +136,15 @@ Cómo funciona: de lunes a sábado recibirás un correo con un archivo adjunto c
 
 Para empezar a recibir contenido para estudiar, envíanos el enlace del video de YouTube que quieras estudiar, respondiendo a este mismo correo.
 
-Tu prueba gratuita cubre hasta el {fecha}. Cuando termine, para seguir recibiéndolas debes hacer tu pago y enviar el comprobante al correo de soporte que aparece al final de este correo, indicando tu nombre completo y tu cédula.');
+Tu prueba gratuita cubre hasta el {fecha}. Cuando termine, para seguir recibiéndolas debes hacer tu pago y enviar el comprobante al correo de soporte que aparece al final de este correo, indicando tu nombre completo y tu cédula.'),
+    ('bienvenida_pago_cuerpo',
+     'Hola {nombre}. Te damos la bienvenida a tus tarjetas Anki.
+
+Cómo funciona: de lunes a sábado recibirás un correo con un archivo adjunto con tus tarjetas del día (oraciones en inglés con su traducción y audio). Ábrelo con Anki para importarlo.
+
+Para empezar a recibir contenido para estudiar, envíanos el enlace del video de YouTube que quieras estudiar, respondiendo a este mismo correo.
+
+Cuando se acerque el fin de tu mes pagado te avisaremos. Para renovar, haz tu pago y envía el comprobante al correo de soporte que aparece al final de este correo, indicando tu nombre completo y tu cédula.');
 
 -- 8. repartos (DF3-40): un renglon por dia en que el reparto diario ya empezo. n8n lo reclama con
 --    POST /reparto/iniciar: el primero que inserta la fecha del dia hace el reparto; los demas no.

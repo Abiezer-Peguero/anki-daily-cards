@@ -1192,8 +1192,8 @@ def test_la_bienvenida_de_un_cliente_existente_se_puede_pedir_otra_vez(conn, con
     with pytest.raises(repo.ClienteNoExiste):
         repo.bienvenida_de(conn, "nadie")
     cliente(conn, codigo="sinprueba", cedula="003-0000000-3", prueba=None)
-    with pytest.raises(repo.SinPrueba):
-        repo.bienvenida_de(conn, "sinprueba")
+    b = repo.bienvenida_de(conn, "sinprueba")  # quien no tiene prueba recibe la version de quien paga (DF3-57)
+    assert b.asunto == "Bienvenido/a a tus tarjetas Anki" and "prueba gratuita" not in b.texto and "{" not in b.texto
 
 
 @pytest.mark.parametrize("kw, campo, duplicado", [
@@ -1231,3 +1231,80 @@ def test_el_cliente_registrado_se_encuentra_por_cedula_y_su_primer_pago_suma_un_
     p = repo.registrar_pago(conn, CEDULA, Decimal("850"))
     assert (p.codigo, p.por_cedula) == ("ana", True)
     assert p.vence_el == sumar_meses(c.prueba_hasta + timedelta(days=1), 1)  # el mes se cuenta despues de la prueba (DF3-34)
+
+
+# ------------------------------------------------------------------ quien paga desde el primer dia y el comando cambiar (DF3-57)
+def test_registrar_sin_prueba_no_da_dias_gratis_y_su_bienvenida_no_habla_de_prueba(conn, con_clave):
+    c = nuevo(conn, con_prueba=False)
+    assert c.prueba_hasta is None
+    assert conn.execute("SELECT prueba_hasta FROM clientes WHERE id = %s", (c.cliente_id,)).fetchone()["prueba_hasta"] is None
+    assert repo.vence_el(conn, c.cliente_id) is None  # sin pago no hay cobertura
+    t = c.bienvenida.texto
+    assert t.startswith("Hola Ana Pérez. Te damos la bienvenida a tus tarjetas Anki.") and "prueba gratuita" not in t
+    assert "enlace del video de YouTube" in t and "respondiendo a este mismo correo" in t and "comprobante al correo de soporte" in t
+    assert "{" not in t and "}" not in t
+
+
+def test_el_primer_pago_de_quien_no_tiene_prueba_cuenta_desde_ese_dia(conn, con_clave):
+    c = nuevo(conn, con_prueba=False)
+    hoy = repo.hoy(conn)
+    assert repo.registrar_pago(conn, CEDULA, Decimal("850")).vence_el == sumar_meses(hoy, 1)
+    antes = hoy - timedelta(days=5)
+    cid2 = repo.registrar_cliente(conn, cedula=CED2, email="otro@example.com", nombre="Pedro Gómez", con_prueba=False).cliente_id
+    assert repo.registrar_pago(conn, CED2, Decimal("850"), antes).vence_el == sumar_meses(antes, 1)  # paga con su fecha real: sin dias extra
+    assert cid2 != c.cliente_id
+
+
+def test_cambiar_el_lote_y_el_nombre_dice_lo_anterior_y_lo_nuevo(conn, con_clave):
+    cid = nuevo(conn).cliente_id
+    r = repo.cambiar_cliente(conn, "ana", lote=15, nombre="  Ana   María  Pérez ")
+    assert (r.codigo, r.nombre, r.por_cedula, r.bienvenida) == ("ana", "Ana María Pérez", False, None)
+    assert r.cambios == {"lote": {"antes": 10, "despues": 15}, "nombre": {"antes": "Ana Pérez", "despues": "Ana María Pérez"}}
+    fila = conn.execute("SELECT nombre, oraciones_por_lote, email FROM clientes WHERE id = %s", (cid,)).fetchone()
+    assert (fila["nombre"], fila["oraciones_por_lote"], fila["email"]) == ("Ana María Pérez", 15, "ana@example.com")
+
+
+def test_cambiar_el_correo_trae_la_bienvenida_para_el_correo_nuevo(conn, con_clave):
+    nuevo(conn)
+    r = repo.cambiar_cliente(conn, CEDULA, correo="  Nuevo@Example.COM ")
+    assert r.por_cedula is True and r.cambios == {"correo": {"antes": "ana@example.com", "despues": "nuevo@example.com"}}
+    assert r.bienvenida is not None and r.bienvenida.email == "nuevo@example.com" and r.bienvenida.codigo == "ana"
+    assert "1234567" not in repr(r)
+
+
+def test_cambiar_algo_que_ya_es_igual_no_cambia_nada_ni_manda_bienvenida(conn, con_clave):
+    nuevo(conn)
+    r = repo.cambiar_cliente(conn, "ana", correo="ANA@example.com", lote=10, nombre="Ana  Pérez")
+    assert r.cambios == {} and r.bienvenida is None
+
+
+def test_cambiar_un_cliente_sin_prueba_manda_la_bienvenida_de_quien_paga(conn, con_clave):
+    nuevo(conn, con_prueba=False)
+    b = repo.cambiar_cliente(conn, "ana", correo="otro@example.com").bienvenida
+    assert b is not None and "prueba gratuita" not in b.texto
+
+
+@pytest.mark.parametrize("kw, campo, duplicado", [
+    ({}, "cambios", False), ({"lote": 0}, "lote", False), ({"lote": 301}, "lote", False), ({"nombre": "  "}, "nombre", False),
+    ({"nombre": "x" * 101}, "nombre", False), ({"correo": "sin-arroba"}, "email", False), ({"correo": "otro@example.com"}, "email", True),
+])
+def test_un_cambio_no_valido_dice_cual_campo_y_no_cambia_nada(conn, con_clave, kw, campo, duplicado):
+    cliente(conn, codigo="otro", cedula=CED2, email="otro@example.com")
+    cid = nuevo(conn).cliente_id
+    with pytest.raises(repo.RegistroError) as exc:
+        repo.cambiar_cliente(conn, "ana", **kw)
+    assert (exc.value.campo, exc.value.duplicado) == (campo, duplicado)
+    assert "example.com" not in str(exc.value) and "1234567" not in str(exc.value)
+    fila = conn.execute("SELECT nombre, oraciones_por_lote, email FROM clientes WHERE id = %s", (cid,)).fetchone()
+    assert (fila["nombre"], fila["oraciones_por_lote"], fila["email"]) == ("Ana Pérez", 10, "ana@example.com")
+
+
+def test_cambiar_a_un_cliente_que_no_existe_o_sin_la_clave(conn, con_clave, monkeypatch):
+    nuevo(conn)
+    with pytest.raises(repo.ClienteNoExiste) as exc:
+        repo.cambiar_cliente(conn, "nadie", lote=5)
+    assert "nadie" not in str(exc.value)
+    monkeypatch.delenv("CEDULA_HMAC_KEY", raising=False)
+    with pytest.raises(ConfigError):
+        repo.cambiar_cliente(conn, CEDULA, lote=5)
+    assert repo.cambiar_cliente(conn, "ana", lote=5).cambios["lote"]["despues"] == 5  # por codigo no necesita la clave

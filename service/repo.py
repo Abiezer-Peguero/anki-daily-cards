@@ -64,10 +64,6 @@ class AvisoNoVigente(Exception):
     """Ese aviso ya no corresponde: el cliente no esta activo, esta fuera de la ventana o su periodo cambio (DF3-49)."""
 
 
-class SinPrueba(Exception):
-    """El cliente no tiene prueba gratis (no hay fecha en que termine): no hay bienvenida que mandar (DF3-56)."""
-
-
 class PagoInvalido(ValueError):
     """El monto o la fecha de un pago no sirven (P39). El mensaje nunca repite lo que escribio el operador."""
 
@@ -660,8 +656,19 @@ class ClienteRegistrado:
     nombre: str
     email: str
     oraciones_por_lote: int
-    prueba_hasta: date
+    prueba_hasta: date | None  # None = paga desde el primer dia, sin prueba gratis (DF3-57)
     bienvenida: Bienvenida
+
+
+@dataclass(frozen=True)
+class ClienteCambiado:
+    """Lo que cambio `cambiar_cliente`: `cambios` trae solo los campos que de verdad cambiaron, con su valor antes y despues."""
+
+    codigo: str
+    nombre: str
+    por_cedula: bool
+    cambios: dict[str, dict[str, Any]]
+    bienvenida: Bienvenida | None  # solo si cambio el correo: se le manda la bienvenida al correo nuevo (DF3-57)
 
 
 def codigo_desde_nombre(conn: psycopg.Connection[Any], nombre: str) -> str:
@@ -677,16 +684,17 @@ def codigo_desde_nombre(conn: psycopg.Connection[Any], nombre: str) -> str:
 
 
 def bienvenida_de(conn: psycopg.Connection[Any], codigo: str) -> Bienvenida:
-    """El correo de bienvenida de un cliente que ya existe (con la fecha en que termina su prueba). Solo lectura.
-    Lanza ClienteNoExiste, o SinPrueba si el cliente no tiene prueba gratis."""
+    """El correo de bienvenida de un cliente que ya existe, solo lectura: con la fecha en que termina su prueba, o la version
+    de quien paga desde el primer dia (sin prueba, DF3-57) si no tiene. Lanza ClienteNoExiste."""
     fila = conn.execute(
         "SELECT codigo, nombre, email, prueba_hasta FROM clientes WHERE codigo = %s", (codigo.strip().lower(),)
     ).fetchone()
     if fila is None:
         raise ClienteNoExiste("No existe ese cliente.")
     if fila["prueba_hasta"] is None:
-        raise SinPrueba("Ese cliente no tiene prueba gratis: no hay bienvenida que mandar.")
-    texto = mensaje(conn, "bienvenida_cuerpo", fila["nombre"], fecha_larga(fila["prueba_hasta"]))
+        texto = mensaje(conn, "bienvenida_pago_cuerpo", fila["nombre"])
+    else:
+        texto = mensaje(conn, "bienvenida_cuerpo", fila["nombre"], fecha_larga(fila["prueba_hasta"]))
     soporte = correo_soporte(conn)
     return Bienvenida(
         codigo=fila["codigo"], nombre=fila["nombre"], email=fila["email"], asunto=mensaje(conn, "bienvenida_asunto", fila["nombre"]),
@@ -696,9 +704,10 @@ def bienvenida_de(conn: psycopg.Connection[Any], codigo: str) -> Bienvenida:
 
 def registrar_cliente(
     conn: psycopg.Connection[Any], *, cedula: str, email: str, nombre: str, lote: int = 10, codigo: str | None = None,
-    hoy: date | None = None,
+    hoy: date | None = None, con_prueba: bool = True,
 ) -> ClienteRegistrado:
     """Registra a una persona NUEVA con el plan unico y 14 dias de prueba gratis (DF3-56) y arma su correo de bienvenida.
+    Con `con_prueba=False` (quien paga desde el primer dia, DF3-57) no tiene prueba: su servicio empieza con su primer pago.
 
     El codigo sale del primer nombre (con numero si ya existe) salvo que se indique. La cedula se guarda solo como HMAC.
     Lanza RegistroError con el campo que fallo (nunca repite el valor) y ConfigError si falta CEDULA_HMAC_KEY.
@@ -714,12 +723,56 @@ def registrar_cliente(
     codigo_final = codigo.strip().lower() if codigo is not None else codigo_desde_nombre(conn, nombre)
     cid = crear_cliente(
         conn, codigo=codigo_final, nombre=nombre, email=email, cedula=cedula, plan="unico", clave_hmac=clave_hmac(),
-        oraciones_por_lote=lote, prueba_hasta=dia + timedelta(days=PRUEBA_DIAS),
+        oraciones_por_lote=lote, prueba_hasta=dia + timedelta(days=PRUEBA_DIAS) if con_prueba else None,
     )
     fila = conn.execute("SELECT codigo, nombre, email, oraciones_por_lote, prueba_hasta FROM clientes WHERE id = %s", (cid,)).fetchone()
     return ClienteRegistrado(
         cliente_id=cid, codigo=fila["codigo"], nombre=fila["nombre"], email=fila["email"],
         oraciones_por_lote=fila["oraciones_por_lote"], prueba_hasta=fila["prueba_hasta"], bienvenida=bienvenida_de(conn, fila["codigo"]),
+    )
+
+
+def cambiar_cliente(
+    conn: psycopg.Connection[Any], identificador: str, *, correo: str | None = None, lote: int | None = None, nombre: str | None = None,
+) -> ClienteCambiado:
+    """Cambia el correo, el lote (oraciones por lote) o el nombre de un cliente (por codigo o cedula). Solo cambia lo que se da y
+    solo lo que de verdad es distinto. Si cambia el correo, trae la bienvenida para mandarla al correo nuevo (DF3-57). El codigo y la
+    cedula no se cambian. Lanza ClienteNoExiste o RegistroError (campo; nunca repite el valor) sin cambiar nada."""
+    if correo is None and lote is None and nombre is None:
+        raise RegistroError("cambios", "No indicaste nada que cambiar.")
+    if lote is not None and not LOTE_MINIMO <= lote <= LOTE_MAXIMO:
+        raise RegistroError("lote", f"El lote debe ser de {LOTE_MINIMO} a {LOTE_MAXIMO} oraciones.")
+    if nombre is not None:
+        nombre = " ".join(nombre.split())
+        if not nombre or len(nombre) > NOMBRE_MAXIMO:
+            raise RegistroError("nombre", f"El nombre debe tener de 1 a {NOMBRE_MAXIMO} caracteres.")
+    if correo is not None:
+        correo = correo.strip().lower()
+    cli, por_cedula = cliente_por_identificador(conn, identificador, bloquear=True)
+    actual = conn.execute("SELECT email, oraciones_por_lote, nombre FROM clientes WHERE id = %s", (cli["id"],)).fetchone()
+    cambios: dict[str, dict[str, Any]] = {}
+    for campo, columna, nuevo in (("correo", "email", correo), ("lote", "oraciones_por_lote", lote), ("nombre", "nombre", nombre)):
+        if nuevo is not None and nuevo != actual[columna]:
+            cambios[campo] = {"antes": actual[columna], "despues": nuevo, "columna": columna}
+    if cambios:
+        try:
+            with conn.transaction():  # punto de guardado: si falla, la conexion sigue sirviendo
+                conn.execute(
+                    "UPDATE clientes SET " + ", ".join(f"{c['columna']} = %s" for c in cambios.values()) + " WHERE id = %s",
+                    (*[c["despues"] for c in cambios.values()], cli["id"]),
+                )
+        except errors.UniqueViolation as exc:
+            campo = _UNIQUE_CAMPO.get(exc.diag.constraint_name or "", "desconocido")
+            raise RegistroError(campo, f"Ya existe un cliente con ese dato ({campo}).", duplicado=True) from None
+        except errors.CheckViolation as exc:
+            campo = _CHECK_CAMPO.get(exc.diag.constraint_name or "", "desconocido")
+            raise RegistroError(campo, f"Valor no valido ({campo}).") from None
+    for c in cambios.values():
+        c.pop("columna")
+    final = conn.execute("SELECT nombre FROM clientes WHERE id = %s", (cli["id"],)).fetchone()["nombre"]
+    return ClienteCambiado(
+        codigo=cli["codigo"], nombre=final, por_cedula=por_cedula, cambios=cambios,
+        bienvenida=bienvenida_de(conn, cli["codigo"]) if "correo" in cambios else None,
     )
 
 
