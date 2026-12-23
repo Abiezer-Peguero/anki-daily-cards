@@ -732,6 +732,16 @@ def registrar_cliente(
     )
 
 
+def cliente_por_correo(conn: psycopg.Connection[Any], correo: str) -> tuple[str, str, Any] | None:
+    """(codigo, nombre, precio mensual de su plan) del cliente con ese correo, o None. Solo lectura: nunca devuelve la cedula.
+    Lo usa el aviso del correo de soporte para decir de quien es el correo que llego (DF3-59)."""
+    fila = conn.execute(
+        "SELECT c.codigo, c.nombre, pl.precio_mensual FROM clientes c JOIN planes pl ON pl.id = c.plan_id WHERE c.email = %s",
+        (correo.strip().lower(),),
+    ).fetchone()
+    return None if fila is None else (fila["codigo"], fila["nombre"], fila["precio_mensual"])
+
+
 def cambiar_cliente(
     conn: psycopg.Connection[Any], identificador: str, *, correo: str | None = None, lote: int | None = None, nombre: str | None = None,
 ) -> ClienteCambiado:

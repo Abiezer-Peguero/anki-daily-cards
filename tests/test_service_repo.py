@@ -972,7 +972,8 @@ def test_el_pie_de_soporte_no_reinterpreta_llaves_ni_cambia_el_texto_sin_soporte
 
 
 # ------------------------------------------------------------------ comprobante de pago en los avisos (DF3-53)
-COMPROBANTE = "Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al final de este correo, e indica en el mensaje tu nombre completo y tu cédula."
+COMPROBANTE = ("Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al final de este correo, e indica en el mensaje tu nombre completo y tu cédula. "
+               "Adjunta el comprobante como archivo con el clip 📎 (no lo subas como imagen) para que pueda ser procesado correctamente.")
 
 
 def test_el_aviso_pide_el_comprobante_despues_de_los_datos_de_pago(conn):
@@ -1308,3 +1309,30 @@ def test_cambiar_a_un_cliente_que_no_existe_o_sin_la_clave(conn, con_clave, monk
     with pytest.raises(ConfigError):
         repo.cambiar_cliente(conn, CEDULA, lote=5)
     assert repo.cambiar_cliente(conn, "ana", lote=5).cambios["lote"]["despues"] == 5  # por codigo no necesita la clave
+
+
+def test_los_cuatro_textos_que_piden_el_comprobante_piden_adjuntarlo_como_archivo(conn, con_clave):
+    """DF3-58: el aviso de correo de soporte solo detecta adjuntos reales, no imagenes insertadas en el mensaje."""
+    frase = "Adjunta el comprobante como archivo con el clip 📎 (no lo subas como imagen) para que pueda ser procesado correctamente."
+    for clave in ("aviso_prueba_cuerpo", "aviso_pago_cuerpo"):
+        assert repo.mensaje(conn, clave, "Ana", "26 de diciembre de 2026").endswith(frase), clave
+    for clave in ("bienvenida_cuerpo", "bienvenida_pago_cuerpo"):
+        assert repo.mensaje(conn, clave, "Ana", "26 de diciembre de 2026").endswith(frase), clave
+    c = nuevo(conn)
+    assert c.bienvenida.texto.count(frase) == 1 and "{" not in c.bienvenida.texto
+
+
+# ------------------------------------------------------------------ buscar un cliente por su correo (DF3-59)
+def test_se_encuentra_al_cliente_por_su_correo_sin_importar_mayusculas_ni_espacios(conn, con_clave):
+    cliente(conn, "ana", cedula=CEDULA, email="ana@example.com")
+    cliente(conn, "luis", cedula=CED2, email="luis@example.com")
+    assert repo.cliente_por_correo(conn, "  ANA@Example.com ") == ("ana", "Cliente ana", Decimal("850.00"))
+    assert repo.cliente_por_correo(conn, "luis@example.com")[0] == "luis"
+    assert repo.cliente_por_correo(conn, "otro@example.com") is None
+    assert repo.cliente_por_correo(conn, "") is None
+    assert repo.cliente_por_correo(conn, "example.com") is None  # no es una busqueda por parte del correo
+
+
+def test_el_resultado_de_buscar_por_correo_no_trae_la_cedula(conn, con_clave):
+    cliente(conn, "ana", cedula=CEDULA, email="ana@example.com")
+    assert "1234567" not in repr(repo.cliente_por_correo(conn, "ana@example.com"))

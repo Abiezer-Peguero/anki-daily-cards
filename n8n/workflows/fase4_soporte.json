@@ -1,0 +1,192 @@
+{
+  "name": "Fase 4 - Avisa por Telegram cuando llega un correo al correo de soporte",
+  "nodes": [
+    {
+      "parameters": {
+        "mailbox": "INBOX",
+        "postProcessAction": "read",
+        "format": "simple",
+        "downloadAttachments": true,
+        "options": {}
+      },
+      "id": "d327cb2b-c458-4013-b2ff-99d202fdabc0",
+      "name": "Correo de soporte",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Datos de un correo nuevo en el correo de soporte. NUNCA usa el cuerpo del correo: puede traer la cédula del cliente.\nconst j = $input.item.json;\nconst bin = $input.item.binary || {};\nconst de = (typeof j.from === 'string') ? j.from\n  : ((j.from && (j.from.text || (j.from.value && j.from.value[0] && j.from.value[0].address))) || 'alguien');\nconst bruta = (j.from && j.from.value && j.from.value[0] && j.from.value[0].address)\n  || (typeof j.from === 'string' ? ((j.from.match(/<([^>]+)>/) || [])[1] || j.from) : '') || '';\nconst direccion = String(bruta).trim().toLowerCase();\nconst adjuntos = Object.keys(bin).filter((k) => k.startsWith('attachment_')).map((k) => (bin[k] && bin[k].fileName) || k);\nreturn { json: { direccion: direccion.includes('@') ? direccion : '', de: String(de), asunto: String(j.subject || '').trim() || '(sin asunto)', adjuntos } };"
+      },
+      "id": "b976904a-be6c-4272-9143-df2ddbb70674",
+      "name": "Datos del correo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/clientes/por-correo",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ correo: $json.direccion }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "3e550ba1-6fd7-4101-89e9-2854138befc1",
+      "name": "Buscar cliente",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Aviso de un correo nuevo en el correo de soporte, con el nombre REAL del cliente si ese correo es de uno (DF3-59).\nconst e = $('Datos del correo').item.json;\nconst r = $input.item.json;\nconst esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nconst corto = (s, n) => esc(String(s == null ? '' : s).slice(0, n));\nlet t = '📩 Correo nuevo en soporte de ' + corto(e.de, 120) + ': «' + corto(e.asunto, 150) + '».';\nconst nombres = Array.isArray(e.adjuntos) ? e.adjuntos : [];\nif (nombres.length) {\n  t += ' Trae ' + nombres.length + (nombres.length === 1 ? ' adjunto: ' : ' adjuntos: ') + corto(nombres.slice(0, 5).join(', '), 300)\n    + (nombres.length > 5 ? '…' : '') + ' (posible comprobante).';\n}\nconst b = r && r.statusCode === 200 ? r.body : null;\nif (b && b.encontrado === true) {\n  const monto = String(Number(b.precio_mensual));\n  t += ' Es de ' + corto(b.nombre, 100) + ' (' + corto(b.codigo, 64) + '). Para registrar su pago, toca y copia (cambia el monto o agrega la fecha si hace falta):\\n<code>pago ' + corto(b.codigo, 64) + ' ' + corto(monto, 12) + '</code>';\n} else if (b) {\n  t += ' Ese correo no coincide con ningún cliente registrado: busca su cédula en el correo y usa pago &lt;cédula&gt; &lt;monto&gt;.';\n} else {\n  t += ' (No pude consultar el servicio para ver de quién es.)';\n}\nreturn { json: { texto: t.slice(0, 3500) } };"
+      },
+      "id": "2241e1ce-56f6-44b8-8966-014072728679",
+      "name": "Datos del aviso",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "0697ecd3-1e55-41f9-a26d-67cfe3db731d",
+              "name": "chat_id",
+              "value": "REEMPLAZAR_CON_TU_CHAT_ID",
+              "type": "string"
+            },
+            {
+              "id": "5ece4116-7d81-4bc8-a34f-28fa4c1d91e0",
+              "name": "texto",
+              "value": "={{ $json.texto }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e0d7f489-fcf3-4243-94c9-c4d0f220cc8d",
+      "name": "Chat del operador",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.texto }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "f6153ceb-ba1b-4263-87db-9d1ca3f5c3f7",
+      "name": "Avisar soporte",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1200,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Correo de soporte": {
+      "main": [
+        [
+          {
+            "node": "Datos del correo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Datos del correo": {
+      "main": [
+        [
+          {
+            "node": "Buscar cliente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Buscar cliente": {
+      "main": [
+        [
+          {
+            "node": "Datos del aviso",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Datos del aviso": {
+      "main": [
+        [
+          {
+            "node": "Chat del operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat del operador": {
+      "main": [
+        [
+          {
+            "node": "Avisar soporte",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {}
+}

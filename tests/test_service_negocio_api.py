@@ -1071,3 +1071,26 @@ def test_cambiar_por_cedula_sin_la_clave_es_503(api, conn, monkeypatch):  # noqa
     monkeypatch.delenv("CEDULA_HMAC_KEY", raising=False)
     r = cambiar(api, cliente=CEDULA, lote=5)
     assert r.status_code == 503 and "1234567" not in r.text
+
+
+# ------------------------------------------------------------------ POST /clientes/por-correo (DF3-59)
+def por_correo(api, headers=HEADERS, **cuerpo):
+    return api.post("/clientes/por-correo", headers=headers, json=cuerpo)
+
+
+def test_por_correo_pide_la_api_key(api, con_clave):
+    for headers in ({}, {"X-API-Key": "otra"}):
+        assert por_correo(api, headers=headers, correo="ana@example.com").status_code == 401
+
+
+def test_por_correo_da_el_nombre_real_el_codigo_y_el_precio_sin_la_cedula(api, conn, con_clave):  # noqa: F811
+    cliente(conn, "ana", cedula=CEDULA, email="ana@example.com")
+    r = por_correo(api, correo=" Ana@Example.COM ")
+    assert r.status_code == 200 and "1234567" not in r.text
+    assert r.json() == {"encontrado": True, "codigo": "ana", "nombre": "Cliente ana", "precio_mensual": "850.00"}
+
+
+def test_por_correo_que_no_es_de_ningun_cliente_responde_200_no_encontrado(api, conn, con_clave):  # noqa: F811
+    cliente(conn, "ana", cedula=CEDULA, email="ana@example.com")
+    r = por_correo(api, correo="otro@example.com")
+    assert r.status_code == 200 and r.json() == {"encontrado": False}

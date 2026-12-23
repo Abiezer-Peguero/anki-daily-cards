@@ -118,13 +118,13 @@ INSERT INTO mensajes (clave, texto) VALUES
     ('aviso_prueba_cuerpo',
      'Hola {nombre}. Tu prueba gratuita de tarjetas Anki cubre hasta el {fecha}. Para seguir recibiéndolas sin interrupción, haz tu pago antes de esa fecha. {datos_de_pago}
 
-Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al final de este correo, e indica en el mensaje tu nombre completo y tu cédula.'),
+Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al final de este correo, e indica en el mensaje tu nombre completo y tu cédula. Adjunta el comprobante como archivo con el clip 📎 (no lo subas como imagen) para que pueda ser procesado correctamente.'),
     ('aviso_pago_asunto',
      'Vencimiento de tu plan Anki'),
     ('aviso_pago_cuerpo',
      'Hola {nombre}. Tu plan de tarjetas Anki cubre hasta el {fecha}. Para seguir recibiéndolas sin interrupción, renueva tu pago antes de esa fecha. {datos_de_pago}
 
-Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al final de este correo, e indica en el mensaje tu nombre completo y tu cédula.'),
+Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al final de este correo, e indica en el mensaje tu nombre completo y tu cédula. Adjunta el comprobante como archivo con el clip 📎 (no lo subas como imagen) para que pueda ser procesado correctamente.'),
     ('soporte_pie',
      'Si tienes algún problema o duda, escríbenos a {soporte}.'),
     ('bienvenida_asunto',
@@ -136,7 +136,7 @@ Cómo funciona: de lunes a sábado recibirás un correo con un archivo adjunto c
 
 Para empezar a recibir contenido para estudiar, envíanos el enlace del video de YouTube que quieras estudiar, respondiendo a este mismo correo.
 
-Tu prueba gratuita cubre hasta el {fecha}. Cuando termine, para seguir recibiéndolas debes hacer tu pago y enviar el comprobante al correo de soporte que aparece al final de este correo, indicando tu nombre completo y tu cédula.'),
+Tu prueba gratuita cubre hasta el {fecha}. Cuando termine, para seguir recibiéndolas debes hacer tu pago y enviar el comprobante al correo de soporte que aparece al final de este correo, indicando tu nombre completo y tu cédula. Adjunta el comprobante como archivo con el clip 📎 (no lo subas como imagen) para que pueda ser procesado correctamente.'),
     ('bienvenida_pago_cuerpo',
      'Hola {nombre}. Te damos la bienvenida a tus tarjetas Anki.
 
@@ -144,7 +144,7 @@ Cómo funciona: de lunes a sábado recibirás un correo con un archivo adjunto c
 
 Para empezar a recibir contenido para estudiar, envíanos el enlace del video de YouTube que quieras estudiar, respondiendo a este mismo correo.
 
-Cuando se acerque el fin de tu mes pagado te avisaremos. Para renovar, haz tu pago y envía el comprobante al correo de soporte que aparece al final de este correo, indicando tu nombre completo y tu cédula.');
+Cuando se acerque el fin de tu mes pagado te avisaremos. Para renovar, haz tu pago y envía el comprobante al correo de soporte que aparece al final de este correo, indicando tu nombre completo y tu cédula. Adjunta el comprobante como archivo con el clip 📎 (no lo subas como imagen) para que pueda ser procesado correctamente.');
 
 -- 8. repartos (DF3-40): un renglon por dia en que el reparto diario ya empezo. n8n lo reclama con
 --    POST /reparto/iniciar: el primero que inserta la fecha del dia hace el reparto; los demas no.

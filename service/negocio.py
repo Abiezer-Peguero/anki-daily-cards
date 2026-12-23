@@ -68,6 +68,12 @@ class ClienteNuevo(BaseModel):
     con_prueba: bool = True  # False = paga desde el primer dia, sin prueba gratis (DF3-57)
 
 
+class CorreoABuscar(BaseModel):
+    """Cuerpo de POST /clientes/por-correo: el correo de quien escribio al correo de soporte."""
+
+    correo: str
+
+
 class ClienteCambios(BaseModel):
     """Cuerpo de POST /clientes/cambios. `cliente` es el codigo o la cedula (nunca se devuelve ni se repite)."""
 
@@ -229,6 +235,18 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             "prueba_hasta": c.prueba_hasta.isoformat() if c.prueba_hasta is not None else None,
             "bienvenida": _bienvenida_a_json(c.bienvenida),
         }
+
+    @router.post("/clientes/por-correo")
+    def cliente_por_correo(cuerpo: CorreoABuscar) -> dict[str, Any]:
+        """Busca al cliente que tiene ese correo (DF3-59), para que el aviso del correo de soporte diga su nombre REAL y su codigo.
+        Siempre 200: `encontrado` (true o false) y, si lo hay, `codigo`, `nombre` y `precio_mensual` (el monto de su pago normal).
+        Solo lectura; nunca devuelve la cedula."""
+        with _base_o_503(), connect() as conn:
+            hallado = repo.cliente_por_correo(conn, cuerpo.correo)
+        if hallado is None:
+            return {"encontrado": False}
+        codigo, nombre, precio = hallado
+        return {"encontrado": True, "codigo": codigo, "nombre": nombre, "precio_mensual": str(precio)}
 
     @router.post("/clientes/cambios")
     def cambiar_cliente(cuerpo: ClienteCambios) -> dict[str, Any]:
