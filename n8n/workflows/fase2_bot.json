@@ -776,7 +776,8 @@
         "binaryData": true,
         "binaryPropertyName": "data",
         "additionalFields": {
-          "caption": "={{ 'Transcripción de ' + $('Nombre del archivo').first().json.nombre + ' (' + ($('Datos del mensaje').first().json.cliente ? 'cliente: ' + $('Datos del mensaje').first().json.cliente : 'sin cliente') + ').\\n\\nSiguiente paso: pega TODO este archivo en tu modelo e invoca tu skill de oraciones. Ya trae el prompt de arranque con el mazo ' + $('Datos del mensaje').first().json.mazo + ' y ' + $('Datos del mensaje').first().json.cantidad + ' oraciones (si quieres palabras nuevas, agrega al final una línea «Palabras: ...»).\\n\\nCuando tengas las oraciones, mándame aquí un .txt que empiece con la línea @deck: ' + $('Datos del mensaje').first().json.mazo + ' y llámalo ' + $('Nombre del archivo').first().json.nombre.replace(/\\.[^.]+$/, '') + '.txt para armar el mazo.' }}"
+          "parse_mode": "HTML",
+          "caption": "={{ 'Transcripción de ' + $('Nombre del archivo').first().json.nombre.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + ' (' + ($('Datos del mensaje').first().json.cliente ? 'cliente: ' + $('Datos del mensaje').first().json.cliente : 'sin cliente') + ').\\n\\nSiguiente paso: pega TODO este archivo en tu modelo e invoca tu skill de oraciones. Ya trae el prompt de arranque con el mazo ' + $('Datos del mensaje').first().json.mazo + ' y ' + $('Datos del mensaje').first().json.cantidad + ' oraciones (si quieres palabras nuevas, agrega al final una línea «Palabras: ...»).\\n\\nPara ponerlas en la cola, mándame aquí el .txt (empieza con @deck: ' + $('Datos del mensaje').first().json.mazo + ') con este pie de foto; tócalo para copiarlo:\\n<code>cargar ' + ($('Datos del mensaje').first().json.cliente || '&lt;código&gt;') + '</code>\\n' + ($('Datos del mensaje').first().json.cliente ? '' : 'Cambia &lt;código&gt; por el del cliente, o escribe cargar clase.\\n') + '\\nSin pie de foto armo un .apkg suelto: llámalo ' + $('Nombre del archivo').first().json.nombre.replace(/\\.[^.]+$/, '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + '.txt.' }}"
         }
       },
       "id": "c93f0a14-0b1e-4ffa-80fa-4fbfd0c9c770",
@@ -985,7 +986,7 @@
             {
               "id": "cf04dd6e-3516-4cec-8d6e-4a2ff6425814",
               "name": "texto",
-              "value": "={{ ('No pude usar el archivo «' + $json.file_name + '»: ' + $json.problema.replace(/[.\\s]+$/, '') + '. No se armó ningún mazo (no pude identificar de qué cliente es).').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
+              "value": "={{ ('No pude usar el archivo «' + $json.file_name + '»: ' + $json.problema.replace(/[.\\s]+$/, '') + (/^\\s*cargar(\\s|$)/i.test($json.caption) ? '. No cargué nada.' : '. No se armó ningún mazo (no pude identificar de qué cliente es).')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
             }
           ]
@@ -999,6 +1000,113 @@
       "position": [
         1440,
         1200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "97b78e13-e69d-4408-902c-a2d0e53c185e",
+              "leftValue": "={{ /^\\s*cargar(\\s|$)/i.test($json.caption) }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5a4f0607-16cc-4751-afeb-1d60a5b97879",
+      "name": "¿Es carga?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1440,
+        600
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/cargar",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ pie: $json.caption, oraciones: $json.sentences, archivo: $json.file_name === '(sin nombre)' ? undefined : $json.file_name }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "208c63da-0e6f-4125-99f6-971962ea6bdb",
+      "name": "Cargar oraciones",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        480
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7eb2bb40-e1ef-453d-a0bc-d7e4da397704",
+              "name": "texto",
+              "value": "={{ ($json.statusCode === 200 ? $json.body.mensaje : 'No cargué nada: ' + ($json.body?.detail?.mensaje || (typeof $json.body?.detail === 'string' ? $json.body.detail : 'el servicio rechazó el archivo (HTTP ' + $json.statusCode + ').'))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e6bfe81a-d231-46ec-9fe8-f90a028d52b2",
+      "name": "Texto de carga",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1920,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f166b597-a561-4bb8-8482-b2081cccae5d",
+              "name": "texto",
+              "value": "={{ ('No pude cargar: falló la llamada al servicio (' + ($json.error?.message || 'sin detalle') + '). No sé si quedó cargado; repetirlo es seguro: si ya estaba, te dirá que ya está en la cola.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "70f1fa7b-db1b-4bb6-8a06-e9a580bd0668",
+      "name": "Texto carga sin servicio",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1920,
+        600
       ]
     },
     {
@@ -1097,7 +1205,7 @@
             {
               "id": "0c22ddb2-a662-4477-bb23-808779e3cf9d",
               "name": "texto",
-              "value": "={{ ('El pie de foto «' + $json.caption + '» no es un cliente válido (letras, números, _ y -, hasta 64). No se armó ningún mazo (cliente sin identificar). Reenvía el archivo con otro pie o sin pie.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
+              "value": "={{ ('El pie de foto «' + $json.caption + '» no es un cliente válido (letras, números, _ y -, hasta 64). No se armó ningún mazo (cliente sin identificar). Reenvía el archivo con otro pie o sin pie. Para ponerlo en la cola de un cliente, el pie es: cargar <código>.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
               "type": "string"
             }
           ]
@@ -1502,90 +1610,96 @@
             },
             {
               "id": "a1f12817-7bea-4786-96af-4bbc240456f2",
+              "name": "es_cargar",
+              "value": "={{ $json.partes[0].toLowerCase() === 'cargar' }}",
+              "type": "boolean"
+            },
+            {
+              "id": "8394019a-efc0-4713-b1f3-3152d3c643bf",
               "name": "es_cambiar",
               "value": "={{ $json.partes[0].toLowerCase() === 'cambiar' }}",
               "type": "boolean"
             },
             {
-              "id": "8394019a-efc0-4713-b1f3-3152d3c643bf",
+              "id": "d66f58e1-a7dc-426f-90bc-d88dfe65c783",
               "name": "cam_ident",
               "value": "={{ $json.partes[1] || '' }}",
               "type": "string"
             },
             {
-              "id": "d66f58e1-a7dc-426f-90bc-d88dfe65c783",
+              "id": "f8074d89-1d44-4ba2-8667-5e9ba2ffe56c",
               "name": "cam_nombre",
               "value": "={{ (() => { const r = $json.partes.slice(2); const i = r.findIndex((x) => /^nombre=/i.test(x)); if (i < 0) return ''; return [r[i].replace(/^nombre=/i, ''), ...r.slice(i + 1)].join(' ').trim(); })() }}",
               "type": "string"
             },
             {
-              "id": "f8074d89-1d44-4ba2-8667-5e9ba2ffe56c",
+              "id": "ca198ae8-c30e-4452-a16d-196691e384ea",
               "name": "cam_nombre_pedido",
               "value": "={{ $json.partes.slice(2).some((x) => /^nombre=/i.test(x)) }}",
               "type": "boolean"
             },
             {
-              "id": "ca198ae8-c30e-4452-a16d-196691e384ea",
+              "id": "c5a8de9e-2e11-4a9d-a13a-f3f577892c7b",
               "name": "cam_correo",
               "value": "={{ (() => { const r = $json.partes.slice(2); const i = r.findIndex((x) => /^nombre=/i.test(x)); const o = i < 0 ? r : r.slice(0, i); const t = o.find((x) => /^correo=/i.test(x)); return t ? t.split('=')[1].toLowerCase() : ''; })() }}",
               "type": "string"
             },
             {
-              "id": "c5a8de9e-2e11-4a9d-a13a-f3f577892c7b",
+              "id": "ec05bf2b-d328-47c9-a69f-ec73ef041bf7",
               "name": "cam_lote",
               "value": "={{ (() => { const r = $json.partes.slice(2); const i = r.findIndex((x) => /^nombre=/i.test(x)); const o = i < 0 ? r : r.slice(0, i); const t = o.find((x) => /^lote=/i.test(x)); return t ? t.split('=')[1] : ''; })() }}",
               "type": "string"
             },
             {
-              "id": "ec05bf2b-d328-47c9-a69f-ec73ef041bf7",
+              "id": "19b4b4b3-906f-48c5-a6c1-96e727508692",
               "name": "cambiar_bien",
               "value": "={{ (() => { const p = $json.partes; if (p.length < 3 || !/^[A-Za-z0-9_-]{1,64}$/.test(p[1])) return false; const r = p.slice(2); const i = r.findIndex((x) => /^nombre=/i.test(x)); const o = i < 0 ? r : r.slice(0, i); if (!o.every((x) => /^(correo=[^@\\s]+@[^@\\s]+\\.[^@\\s]+|lote=[0-9]{1,3})$/i.test(x))) return false; if (o.filter((x) => /^correo=/i.test(x)).length > 1 || o.filter((x) => /^lote=/i.test(x)).length > 1) return false; const l = o.find((x) => /^lote=/i.test(x)); if (l && (Number(l.split('=')[1]) < 1 || Number(l.split('=')[1]) > 300)) return false; const c = o.find((x) => /^correo=/i.test(x)); if (c && c.split('=')[1].length > 120) return false; if (i >= 0) { const n = [r[i].replace(/^nombre=/i, ''), ...r.slice(i + 1)].join(' ').trim(); if (n.length < 1 || n.length > 100) return false; } return o.length > 0 || i >= 0; })() }}",
               "type": "boolean"
             },
             {
-              "id": "19b4b4b3-906f-48c5-a6c1-96e727508692",
+              "id": "31bd5edd-cc37-4a73-b449-62490ddff6c5",
               "name": "es_bienvenida",
               "value": "={{ $json.partes[0].toLowerCase() === 'bienvenida' }}",
               "type": "boolean"
             },
             {
-              "id": "31bd5edd-cc37-4a73-b449-62490ddff6c5",
+              "id": "2d69b547-370f-4907-a3d6-d4f663bf4ae3",
               "name": "bienv_codigo",
               "value": "={{ ($json.partes[1] || '').toLowerCase() }}",
               "type": "string"
             },
             {
-              "id": "2d69b547-370f-4907-a3d6-d4f663bf4ae3",
+              "id": "dbe66ee0-4db4-4bce-9c8a-986861dc3607",
               "name": "bienv_bien",
               "value": "={{ $json.partes.length === 2 && /^[A-Za-z0-9_-]{1,64}$/.test($json.partes[1]) }}",
               "type": "boolean"
             },
             {
-              "id": "dbe66ee0-4db4-4bce-9c8a-986861dc3607",
+              "id": "b37f6d7a-f192-432d-8d56-b5a0b1c5729e",
               "name": "codigo",
               "value": "={{ ($json.partes[1] || '').toLowerCase() }}",
               "type": "string"
             },
             {
-              "id": "b37f6d7a-f192-432d-8d56-b5a0b1c5729e",
+              "id": "1bfa4b16-361d-4c76-affc-ec770a4fb02f",
               "name": "lote",
               "value": "={{ $json.partes[2] || '' }}",
               "type": "string"
             },
             {
-              "id": "1bfa4b16-361d-4c76-affc-ec770a4fb02f",
+              "id": "a52bca65-1c61-4a2c-a92f-ea5fb0298cec",
               "name": "formato_ok",
               "value": "={{ $json.partes.length === 3 && /^[A-Za-z0-9_-]{1,64}$/.test($json.partes[1]) && /^[0-9]{1,6}$/.test($json.partes[2]) && Number($json.partes[2]) >= 1 && Number($json.partes[2]) <= 100000 }}",
               "type": "boolean"
             },
             {
-              "id": "a52bca65-1c61-4a2c-a92f-ea5fb0298cec",
+              "id": "38d227db-57f6-4a9d-b84c-c19723c85be8",
               "name": "linea",
               "value": "={{ $json.partes.length >= 3 ? 'enviar ' + $json.partes[1] + ' ' + $json.partes[2] : 'enviar <código> <lote>' }}",
               "type": "string"
             },
             {
-              "id": "38d227db-57f6-4a9d-b84c-c19723c85be8",
+              "id": "f045144e-42bf-43ee-bf97-f98279b27647",
               "name": "original",
               "value": "={{ $json.partes.join(' ') }}",
               "type": "string"
@@ -3379,6 +3493,62 @@
       "position": [
         2520,
         1320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "6c39c597-d6e9-4c9d-831d-2f248eb077d3",
+              "leftValue": "={{ $json.es_cargar }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c187ca6a-cb79-4aa1-8400-6d96ee498856",
+      "name": "¿Es comando cargar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2520,
+        1680
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4b60ee3f-1eb7-4bfa-bf7b-6809c4973709",
+              "name": "texto",
+              "value": "={{ ('No cargué nada: «cargar» no es un mensaje. Adjunta el .txt de oraciones como archivo y escribe en su pie de foto: cargar <código> (o cargar clase).').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9615d51a-4920-423f-9332-77f3bd1f05af",
+      "name": "Texto de cargar sin archivo",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2760,
+        1680
       ]
     },
     {
@@ -6434,7 +6604,36 @@
         ],
         [
           {
+            "node": "¿Es comando cargar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es comando cargar?": {
+      "main": [
+        [
+          {
+            "node": "Texto de cargar sin archivo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
             "node": "Datos del mensaje",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto de cargar sin archivo": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
             "type": "main",
             "index": 0
           }
@@ -7601,7 +7800,65 @@
         ],
         [
           {
+            "node": "¿Es carga?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es carga?": {
+      "main": [
+        [
+          {
+            "node": "Cargar oraciones",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
             "node": "¿Hay varias pendientes?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cargar oraciones": {
+      "main": [
+        [
+          {
+            "node": "Texto de carga",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto carga sin servicio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto de carga": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto carga sin servicio": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
             "type": "main",
             "index": 0
           }

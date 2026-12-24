@@ -50,6 +50,7 @@ class Job:
     # D5-1 / D5-2 (etapa 5): con estos dos campos se calculan las transcripciones pendientes.
     source_name: str | None = None  # transcribir: nombre del audio pedido o subido (ej. prueba01__bank-loan.mp3)
     source_job: str | None = None   # armar: job_id de la transcripcion de la que salieron las oraciones
+    cargado: bool = False           # transcripcion cuyas oraciones ya se cargaron en una cola (`cargar`, DF3-61)
 
 
 class JobStore:

@@ -63,11 +63,12 @@ def consumed_ids(jobs: Iterable[Job]) -> set[str]:
     jobs = list(jobs)
     by_id = {j.job_id: j for j in transcriptions(jobs)}
     used: set[str] = set()
-    for armar in jobs:
-        if armar.kind != "armar" or not armar.source_job or armar.status not in (QUEUED, RUNNING, SUCCEEDED):
-            continue
-        used.add(armar.source_job)
-        source = by_id.get(armar.source_job)
+    sources = [a.source_job for a in jobs
+               if a.kind == "armar" and a.source_job and a.status in (QUEUED, RUNNING, SUCCEEDED)]
+    sources += [j.job_id for j in by_id.values() if j.cargado]  # DF3-62: `cargar` tambien la usa
+    for source_id in sources:
+        used.add(source_id)
+        source = by_id.get(source_id)
         if source is None:
             continue
         key = name_key(source.source_name)
@@ -76,6 +77,22 @@ def consumed_ids(jobs: Iterable[Job]) -> set[str]:
                     and _when(other) <= _when(source)):
                 used.add(other.job_id)
     return used
+
+
+def transcripcion_cargada(file_name: str | None, client_ref: str | None, jobs: Iterable[Job]) -> str | None:
+    """job_id de la transcripcion pendiente de la que salieron las oraciones que se acaban de cargar (DF3-62).
+
+    `client_ref` es el codigo del cliente, o None para contenido de clase. Vale la pendiente del mismo nombre (de ese
+    cliente o sin cliente); si no hay, la UNICA pendiente de ese cliente. None si no se puede saber: no se marca nada.
+    """
+    pending = list_pending(jobs)
+    who = (client_ref or "").lower()
+    key = name_key(file_name)
+    for job in pending:
+        if key and name_key(job.source_name) == key and (job.client_ref or "").lower() in (who, ""):
+            return job.job_id
+    mine = [j for j in pending if who and (j.client_ref or "").lower() == who]
+    return mine[0].job_id if len(mine) == 1 else None
 
 
 def list_pending(jobs: Iterable[Job]) -> list[Job]:

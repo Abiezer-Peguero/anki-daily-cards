@@ -48,12 +48,12 @@ def _deck_from_text(lines: list[str]) -> str | None:
     return distinct[0] if distinct else None
 
 
-def prepare_sentences(text: str, deck: str | None = None) -> tuple[str, str, int]:
-    """Valida el texto de oraciones y arma el archivo final. Devuelve (alias_del_mazo, texto_limpio, n).
+def parse_deck_sentences(text: str, deck: str | None = None,
+                         max_lines: int | None = None) -> tuple[str, str, list, list[str]]:
+    """Valida el texto de oraciones. Devuelve (alias_del_mazo, texto_limpio, oraciones, avisos).
 
-    El alias sale del parametro `deck` o de la linea '@deck: alias' del texto. Si llegan los dos deben coincidir
-    (sin distinguir mayusculas). Lanza ValueError con un mensaje claro si falta el mazo, no coincide, no existe
-    o las oraciones son invalidas. El archivo final lleva una sola linea '@deck' con el alias ya normalizado.
+    Las reglas del mazo son las de prepare_sentences. `max_lines=None` no limita las lineas: es para `cargar`
+    (DF3-61), que guarda en la cola y despues se reparte en lotes.
     """
     lines = [ln.strip() for ln in text.splitlines()]
     lines = [ln for ln in lines if ln]
@@ -68,13 +68,24 @@ def prepare_sentences(text: str, deck: str | None = None) -> tuple[str, str, int
                          "oraciones. Mazos validos: " + ", ".join(sorted(config.DECKS)))
     deck_key, _deck_name = resolve_deck(alias)
     body = [ln for ln in lines if not ln.lower().startswith("@deck")]
-    if len(body) > settings.MAX_LINES:
-        raise ValueError(f"Demasiadas lineas ({len(body)}); el maximo es {settings.MAX_LINES}.")
+    if max_lines is not None and len(body) > max_lines:
+        raise ValueError(f"Demasiadas lineas ({len(body)}); el maximo es {max_lines}.")
     clean = f"@deck: {deck_key}\n" + "\n".join(body) + "\n"
     with tempfile.TemporaryDirectory() as tmp:
         probe = Path(tmp) / "oraciones.txt"
         probe.write_text(clean, encoding="utf-8")
-        pairs, _warnings = parse_sentences_file(probe)  # lanza ValueError si es invalido
+        pairs, warnings = parse_sentences_file(probe)  # lanza ValueError si es invalido
+    return deck_key, clean, pairs, warnings
+
+
+def prepare_sentences(text: str, deck: str | None = None) -> tuple[str, str, int]:
+    """Valida el texto de oraciones y arma el archivo final. Devuelve (alias_del_mazo, texto_limpio, n).
+
+    El alias sale del parametro `deck` o de la linea '@deck: alias' del texto. Si llegan los dos deben coincidir
+    (sin distinguir mayusculas). Lanza ValueError con un mensaje claro si falta el mazo, no coincide, no existe
+    o las oraciones son invalidas. El archivo final lleva una sola linea '@deck' con el alias ya normalizado.
+    """
+    deck_key, clean, pairs, _warnings = parse_deck_sentences(text, deck, max_lines=settings.MAX_LINES)
     return deck_key, clean, len(pairs)
 
 

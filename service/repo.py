@@ -9,7 +9,7 @@ from collections.abc import Sequence
 import re
 import unicodedata
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -20,6 +20,7 @@ from service.cedula import CedulaInvalida, clave_hmac, hmac_cedula
 from service.lotes import siguiente_rango, simular
 from service.periodo import ZONA_NEGOCIO, calcular_vencimiento, esta_cubierto, fecha_larga
 
+CODIGO_DE_CLASE = "clase"
 _PARECE_CEDULA = re.compile(r"\d{3}-?\d{7}-?\d")  # 11 digitos, con o sin guiones (001-1234567-8)
 
 _UNIQUE_CAMPO = {
@@ -62,6 +63,14 @@ class AvisoYaEnviado(Exception):
 
 class AvisoNoVigente(Exception):
     """Ese aviso ya no corresponde: el cliente no esta activo, esta fuera de la ventana o su periodo cambio (DF3-49)."""
+
+
+class ContenidoRepetido(Exception):
+    """Ese contenido (mismo destino, mazo, cantidad y primera oracion) ya esta cargado."""
+
+    def __init__(self, codigo: str | None, nombre: str | None) -> None:
+        destino = f"la cola de {nombre} ({codigo})" if codigo else "el contenido de clase"
+        super().__init__(f"Ese contenido ya está en {destino}.")
 
 
 class PagoInvalido(ValueError):
@@ -118,6 +127,8 @@ def crear_cliente(
     """
     codigo = codigo.strip().lower()
     email = email.strip().lower()
+    if codigo == CODIGO_DE_CLASE:  # `cargar clase` distingue la clase de un cliente por esa palabra (DF3-61)
+        raise RegistroError("codigo", f"El codigo '{CODIGO_DE_CLASE}' esta reservado para el contenido de clase.")
     if _PARECE_CEDULA.fullmatch(codigo):  # `pago <cedula o codigo>` distingue una de otro por esa forma
         raise RegistroError("codigo", "El codigo no puede parecer una cedula (11 digitos).")
     try:
@@ -268,6 +279,100 @@ def cargar_oraciones(conn: psycopg.Connection[Any], contenido_id: int, pares: Se
     return len(pares)
 
 
+def _cola(conn: psycopg.Connection[Any], cliente_id: int, registrado_en: datetime) -> list[dict[str, Any]]:
+    """Contenidos 'listo' de un cliente, en orden de entrega: (id, total de oraciones, entregadas). Los suyos y los de
+    clase recibidos desde que se registro (DF3-20, DF3-31)."""
+    return conn.execute(
+        """
+        SELECT c.id,
+               (SELECT max(o.posicion) FROM oraciones o WHERE o.contenido_id = c.id) AS total,
+               coalesce((SELECT max(e.hasta_pos) FROM entregas e
+                          WHERE e.cliente_id = %(cli)s AND e.contenido_id = c.id AND e.estado <> 'descartado'), 0)
+                   AS entregadas
+          FROM contenidos c
+         WHERE c.estado = 'listo'
+           AND (c.cliente_id = %(cli)s OR (c.cliente_id IS NULL AND c.recibido_en >= %(reg)s))
+         ORDER BY c.recibido_en, c.id
+        """,
+        {"cli": cliente_id, "reg": registrado_en},
+    ).fetchall()
+
+
+# ------------------------------------------------------------------ carga a la cola (DF3-61)
+@dataclass(frozen=True)
+class Carga:
+    """Lo que se acaba de cargar. Para contenido de clase, `codigo` es None y las cifras de la cola no aplican."""
+
+    contenido_id: int
+    codigo: str | None
+    nombre: str | None
+    oraciones: int
+    lotes: int
+    por_lote: int
+    delante_contenidos: int
+    delante_oraciones: int
+    aviso: str | None  # por que hoy no recibiria lotes: cliente_<estado> o periodo_vencido
+
+
+def cargar_contenido(
+    conn: psycopg.Connection[Any], *, codigo: str | None, titulo: str, deck_alias: str,
+    pares: Sequence[tuple[str, str]],
+) -> Carga:
+    """Deja un contenido nuevo, con sus oraciones, al final de la cola de un cliente (`codigo`) o como contenido de
+    clase (`codigo=None`). Todo o nada. No genera lotes ni audio: eso pasa el dia que toca.
+
+    Carga aunque el cliente hoy no pueda recibir (DF3-62) y lo dice en `aviso`. Lanza ClienteNoExiste,
+    ContenidoRepetido o ValueError.
+    """
+    if not pares:
+        raise ValueError("No hay oraciones para cargar.")
+    cli = None
+    if codigo is not None:
+        cli = conn.execute(
+            "SELECT id, codigo, nombre, estado, oraciones_por_lote, registrado_en FROM clientes "
+            "WHERE codigo = %s FOR UPDATE", (codigo.strip().lower(),)
+        ).fetchone()
+        if cli is None:
+            raise ClienteNoExiste("No existe ese cliente.")
+    cliente_id = cli["id"] if cli else None
+
+    repetido = conn.execute(
+        """
+        SELECT 1 FROM contenidos c
+         WHERE c.cliente_id IS NOT DISTINCT FROM %s::integer AND c.deck_alias = %s AND c.estado <> 'descartado'
+           AND (SELECT count(*) FROM oraciones o WHERE o.contenido_id = c.id) = %s
+           AND EXISTS (SELECT 1 FROM oraciones o
+                        WHERE o.contenido_id = c.id AND o.posicion = 1 AND o.ingles = %s)
+        """,
+        (cliente_id, deck_alias, len(pares), pares[0][0].strip()),
+    ).fetchone()
+    if repetido is not None:
+        raise ContenidoRepetido(cli["codigo"] if cli else None, cli["nombre"] if cli else None)
+
+    delante: list[int] = []
+    lotes = por_lote = 0
+    aviso = None
+    if cli is not None:
+        delante = [c["total"] - c["entregadas"] for c in _cola(conn, cli["id"], cli["registrado_en"])
+                   if c["total"] and c["entregadas"] < c["total"]]
+        por_lote = cli["oraciones_por_lote"]
+        lotes = len(simular(len(pares), 0, por_lote))
+        if cli["estado"] != "activo":
+            aviso = f"cliente_{cli['estado']}"
+        elif not esta_cubierto(_vence_el(conn, cli["id"]), _hoy(conn)):
+            aviso = "periodo_vencido"
+
+    contenido_id = crear_contenido(
+        conn, cliente_id=cliente_id, titulo=titulo, origen="texto", deck_alias=deck_alias
+    )
+    n = cargar_oraciones(conn, contenido_id, pares)
+    return Carga(
+        contenido_id=contenido_id, codigo=cli["codigo"] if cli else None, nombre=cli["nombre"] if cli else None,
+        oraciones=n, lotes=lotes, por_lote=por_lote, delante_contenidos=len(delante),
+        delante_oraciones=sum(delante), aviso=aviso,
+    )
+
+
 # ------------------------------------------------------------------ lotes
 def siguiente_lote(
     conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None, un_lote_por_dia: bool = False
@@ -300,20 +405,7 @@ def siguiente_lote(
     if un_lote_por_dia and _tiene_lote_de_hoy(conn, cliente_id, dia):
         return None
 
-    candidatos = conn.execute(
-        """
-        SELECT c.id,
-               (SELECT max(o.posicion) FROM oraciones o WHERE o.contenido_id = c.id) AS total,
-               coalesce((SELECT max(e.hasta_pos) FROM entregas e
-                          WHERE e.cliente_id = %(cli)s AND e.contenido_id = c.id AND e.estado <> 'descartado'), 0)
-                   AS entregadas
-          FROM contenidos c
-         WHERE c.estado = 'listo'
-           AND (c.cliente_id = %(cli)s OR (c.cliente_id IS NULL AND c.recibido_en >= %(reg)s))
-         ORDER BY c.recibido_en, c.id
-        """,
-        {"cli": cliente_id, "reg": cli["registrado_en"]},
-    ).fetchall()
+    candidatos = _cola(conn, cliente_id, cli["registrado_en"])
     activo = next((c for c in candidatos if c["total"] and c["entregadas"] < c["total"]), None)
     if activo is None:
         return None

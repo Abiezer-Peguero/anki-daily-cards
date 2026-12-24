@@ -17,6 +17,9 @@
                                    solo lectura (DF3-38): lo que n8n necesita para mandar el correo de ese lote
                                    (email, asunto, texto, job_id del .apkg). Mismos 404 y 409 que `enviado`, y 409
                                    `apkg_no_listo` si el .apkg todavia no esta terminado.
+    POST /cargar                   `cargar <codigo>` o `cargar clase` (DF3-61): las oraciones de un .txt entran a la cola
+                                   de ese cliente o quedan como contenido de clase. No usa la GPU. 404 si no existe
+                                   el cliente; 409 `contenido_repetido`; 422 pie de foto u oraciones no validos.
     GET  /avisos/vencimiento       solo lectura (DF3-49): los avisos de vencimiento que toca mandar hoy (clientes activos
                                    a 3 dias o menos del fin de su periodo, prueba gratis o pagado, que aun no lo recibieron).
     POST /clientes/{codigo}/avisos/vencimiento/enviado
@@ -28,6 +31,8 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import os
+import re
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from datetime import date, timedelta
@@ -36,9 +41,9 @@ from typing import Annotated, Any
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-from service import pipeline, repo
+from service import pending, pipeline, repo
 from service.jobs import QUEUED, RUNNING, SUCCEEDED, JobStore
 from service.security import require_api_key
 from service.settings import ConfigError
@@ -93,6 +98,47 @@ class PagoNuevo(BaseModel):
     cliente: str
     monto: Decimal
     fecha: date | None = None
+
+
+class CargaNueva(BaseModel):
+    """Cuerpo de POST /cargar: el pie de foto del .txt y su contenido."""
+
+    pie: str = Field(max_length=1024)  # el tope de Telegram para un pie de foto
+    oraciones: str = Field(max_length=2 * 1024 * 1024)
+    archivo: str | None = None
+
+
+_PIE_CARGAR = re.compile(r"\s*cargar\s+([A-Za-z0-9_-]{1,64})\s*", re.IGNORECASE)
+_PIE_MAL = "El pie de foto debe ser «cargar <código>» o «cargar clase»."
+_AVISOS_DE_CARGA = {
+    "cliente_inactivo": "Ese cliente está inactivo",
+    "cliente_cancelado": "Ese cliente está cancelado",
+    "cliente_bloqueado": "Ese cliente está bloqueado",
+    "periodo_vencido": "Ese cliente tiene el período vencido",
+}
+
+
+def _cuantos(n: int, uno: str, varios: str) -> str:
+    return f"{n} {uno if n == 1 else varios}"
+
+
+def _mensaje_de_carga(carga: repo.Carga, mazo: str, repetidas: int) -> str:
+    oraciones = _cuantos(carga.oraciones, "oración", "oraciones")
+    if carga.codigo is None:
+        texto = f"✅ Cargué {oraciones} como contenido de clase, mazo {mazo}. Lo reciben los clientes ya registrados."
+    else:
+        texto = (f"✅ Cargué {oraciones} en la cola de {carga.nombre} ({carga.codigo}), mazo {mazo}: "
+                 f"{_cuantos(carga.lotes, 'lote', 'lotes')} de {carga.por_lote}.")
+        if carga.delante_contenidos:
+            texto += (f" Va detrás de {_cuantos(carga.delante_contenidos, 'contenido', 'contenidos')} con "
+                      f"{_cuantos(carga.delante_oraciones, 'oración', 'oraciones')} por entregar.")
+        else:
+            texto += " No tiene nada por delante."
+    if repetidas:
+        texto += f" Omití {_cuantos(repetidas, 'línea repetida', 'líneas repetidas')}."
+    if carga.aviso:
+        texto += f"\n⚠️ {_AVISOS_DE_CARGA[carga.aviso]}: hoy no recibiría lotes."
+    return texto
 
 
 @contextmanager
@@ -278,6 +324,45 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
         except repo.ClienteNoExiste as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         return _bienvenida_a_json(b)
+
+    @router.post("/cargar")
+    def cargar(cuerpo: CargaNueva, request: Request) -> dict[str, Any]:
+        """`cargar <codigo>` o `cargar clase` (DF3-61): deja las oraciones del .txt en la cola, sin usar la GPU.
+        200 con `mensaje` (lo que el bot le dice al operador) y las cifras de la carga. 404 cliente que no existe;
+        409 `contenido_repetido`; 422 pie de foto u oraciones no validos. Ningun error guarda nada ni repite el pie."""
+        pie = _PIE_CARGAR.fullmatch(cuerpo.pie)
+        if pie is None:
+            raise HTTPException(status_code=422, detail={"motivo": "pie_no_valido", "mensaje": _PIE_MAL})
+        destino = pie.group(1).lower()
+        codigo = None if destino == repo.CODIGO_DE_CLASE else destino
+        try:
+            mazo, _limpio, pares, avisos = pipeline.parse_deck_sentences(cuerpo.oraciones)
+            nombre = pending.clean_name(cuerpo.archivo)
+            titulo = os.path.splitext(nombre)[0].strip() if nombre else ""
+            with _base_o_503(), connect() as conn:
+                carga = repo.cargar_contenido(
+                    conn, codigo=codigo, titulo=titulo or "oraciones", deck_alias=mazo,
+                    pares=[(p.english, p.spanish) for p in pares])
+        except repo.ClienteNoExiste as exc:
+            raise HTTPException(status_code=404, detail={"motivo": "cliente_no_existe", "mensaje": str(exc)}) from exc
+        except repo.ContenidoRepetido as exc:
+            raise HTTPException(status_code=409, detail={"motivo": "contenido_repetido", "mensaje": str(exc)}) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail={"motivo": "oraciones_no_validas", "mensaje": str(exc)}) from exc
+
+        # Ya esta confirmado en la base: la transcripcion de la que salio deja de estar pendiente (DF3-62).
+        store: JobStore = request.app.state.store
+        usada = pending.transcripcion_cargada(cuerpo.archivo, codigo, store.all_jobs())
+        if usada is not None:
+            try:
+                store.update(usada, cargado=True)
+            except (OSError, KeyError):
+                log.warning("no pude marcar la transcripcion como usada")
+                usada = None
+        datos = dataclasses.asdict(carga)
+        datos.pop("contenido_id")  # id interno
+        return {**datos, "mazo": mazo, "repetidas": len(avisos), "transcripcion_usada": usada is not None,
+                "mensaje": _mensaje_de_carga(carga, mazo, len(avisos))}
 
     @router.post("/pagos")
     def registrar_pago(cuerpo: PagoNuevo) -> dict[str, Any]:
