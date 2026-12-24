@@ -34,8 +34,8 @@ KOKORO_LANG = "a"           # 'a' = American English
 # Cada archivo de oraciones declara su mazo con una linea '@deck: alias' (o con --deck alias).
 DECKS: dict[str, str] = {
     "aula": "Inglés Inmersión",   # todo lo que ensenan en el aula
-    "blogs": "Sergii Speaks",     # canal: videos viajando y hablando con varias personas en ingles
-    "podcast": "TED",             # canal: TED
+    "blogs": "Blogs",              # blogs y videos (viajes, conversaciones, etc.)
+    "podcast": "Podcast",          # todo lo que sea podcast
     # "alias": "Nombre del mazo",   <- para agregar otro: alias en minusculas, sin espacios; nombre = como se vera en Anki
 }
 DECK_NAME = DECKS["aula"]  # mazo por defecto para las funciones de bajo nivel
