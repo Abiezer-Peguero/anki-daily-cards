@@ -12,6 +12,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from anki_pipeline.sentences import parse_sentences_file
+from anki_pipeline import config
 from service import db, repo, settings
 from service.cedula import hmac_cedula
 from service.settings import ConfigError
@@ -1175,7 +1176,7 @@ def test_el_correo_de_bienvenida_lleva_nombre_fecha_y_no_deja_llaves(conn, con_c
     assert (b.codigo, b.nombre, b.email, b.asunto, b.soporte) == ("ana", "Ana Pérez", "ana@example.com", "Bienvenido/a a tus tarjetas Anki", None)
     assert b.texto.startswith("Hola Ana Pérez. Te damos la bienvenida a tus tarjetas Anki.")
     assert f"Tu prueba gratuita cubre hasta el {fecha_larga(c.prueba_hasta)}." in b.texto
-    assert "enlace del video de YouTube" in b.texto and "respondiendo a este mismo correo" in b.texto
+    assert "enlace del video de YouTube" in b.texto and "correo NUEVO" in b.texto and "asunto" in b.texto
     assert "comprobante al correo de soporte" in b.texto and "escríbenos" not in b.texto  # sin soporte cargado no hay pie
     assert "{" not in b.texto and "}" not in b.texto
 
@@ -1242,7 +1243,7 @@ def test_registrar_sin_prueba_no_da_dias_gratis_y_su_bienvenida_no_habla_de_prue
     assert repo.vence_el(conn, c.cliente_id) is None  # sin pago no hay cobertura
     t = c.bienvenida.texto
     assert t.startswith("Hola Ana Pérez. Te damos la bienvenida a tus tarjetas Anki.") and "prueba gratuita" not in t
-    assert "enlace del video de YouTube" in t and "respondiendo a este mismo correo" in t and "comprobante al correo de soporte" in t
+    assert "enlace del video de YouTube" in t and "correo NUEVO" in t and "comprobante al correo de soporte" in t
     assert "{" not in t and "}" not in t
 
 
@@ -1309,6 +1310,35 @@ def test_cambiar_a_un_cliente_que_no_existe_o_sin_la_clave(conn, con_clave, monk
     with pytest.raises(ConfigError):
         repo.cambiar_cliente(conn, CEDULA, lote=5)
     assert repo.cambiar_cliente(conn, "ana", lote=5).cambios["lote"]["despues"] == 5  # por codigo no necesita la clave
+
+
+def test_los_textos_al_cliente_nombran_todos_los_mazos(conn):
+    """DF3-65 a DF3-67: un mazo nuevo en config.DECKS debe aparecer tambien en los mensajes que ve el cliente."""
+    for clave in ("bienvenida_cuerpo", "bienvenida_pago_cuerpo", "ultimo_lote"):
+        texto = repo.mensaje(conn, clave, "Ana", "26 de diciembre de 2026")
+        for alias, nombre in config.DECKS.items():
+            if clave == "ultimo_lote" and alias == "aula":  # el contenido de clase no lo pide el cliente
+                continue
+            assert nombre in texto, (clave, alias)
+        assert "{" not in texto, clave
+
+
+def test_la_migracion_014_deja_los_mismos_textos_que_la_siembra(conn):
+    claves = ("bienvenida_cuerpo", "bienvenida_pago_cuerpo", "ultimo_lote")
+    leer = lambda: {f["clave"]: f["texto"] for f in conn.execute(
+        "SELECT clave, texto FROM mensajes WHERE clave = ANY(%s)", (list(claves),)).fetchall()}
+    sembrados = leer()
+    viejo = "Para empezar a recibir contenido para estudiar, envíanos el enlace del video de YouTube que quieras estudiar, respondiendo a este mismo correo."
+    for clave in claves[:2]:  # vuelve al texto anterior y aplica la migracion
+        antes = sembrados[clave].split("Para empezar a recibir contenido,")[0]
+        despues = sembrados[clave].split("el capítulo que estás leyendo)")[1]
+        conn.execute("UPDATE mensajes SET texto = %s WHERE clave = %s", (antes + viejo + despues, clave))
+    conn.execute("UPDATE mensajes SET texto = %s WHERE clave = 'ultimo_lote'", (
+        "Este archivo es el último de todo el contenido generado hasta ahora. Si quieres más oraciones, envíanos otro enlace.",))
+    sql = (Path(__file__).resolve().parents[1] / "db" / "migrations" / "014_mazos.sql").read_text(encoding="utf-8")
+    for _ in range(2):  # repetirla no cambia nada
+        conn.execute(sql)
+        assert leer() == sembrados
 
 
 def test_los_cuatro_textos_que_piden_el_comprobante_piden_adjuntarlo_como_archivo(conn, con_clave):

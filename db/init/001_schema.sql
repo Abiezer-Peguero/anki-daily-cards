@@ -104,7 +104,7 @@ CREATE TABLE mensajes (
 
 INSERT INTO mensajes (clave, texto) VALUES
     ('ultimo_lote',
-     'Este archivo es el último de todo el contenido generado hasta ahora. Si quieres más oraciones, envíanos otro enlace.'),
+     'Este archivo es el último de todo el contenido generado hasta ahora. Si quieres más oraciones, envíanos otro enlace en un correo NUEVO a la dirección desde la que te llegó este (no uses «Responder») y escribe en el asunto el nombre del mazo: Blogs, Podcast, Movies, Shows, Comedy, Talks, News, Documentaries o Books (para Books, adjunta un .txt con el capítulo).'),
     ('contenido_en_cola',
      'Hola {nombre}. Recibimos tu contenido y quedó en tu cola: lo recibirás cuando termines de recibir el contenido anterior.'),
     ('correo_asunto',
@@ -134,7 +134,19 @@ Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al 
 
 Cómo funciona: de lunes a sábado recibirás un correo con un archivo adjunto con tus tarjetas del día (oraciones en inglés con su traducción y audio). Ábrelo con Anki para importarlo.
 
-Para empezar a recibir contenido para estudiar, envíanos el enlace del video de YouTube que quieras estudiar, respondiendo a este mismo correo.
+Para empezar a recibir contenido, envíanos un correo NUEVO a la misma dirección desde la que te llegó este (no uses «Responder») con el enlace del video de YouTube que quieras estudiar, y escribe en el asunto el nombre del mazo. Por ejemplo, asunto: Movies
+
+Estos son los mazos. Guarda esta lista para saber a cuál pertenece tu contenido:
+• English Immersion (lo que se ve en clase; ese lo cargamos nosotros)
+• Blogs (blogs y vlogs en video)
+• Podcast (episodios de podcast)
+• Movies (películas)
+• Shows (series y programas de TV)
+• Comedy (comedia y humor)
+• Talks (conferencias y charlas)
+• News (noticias)
+• Documentaries (documentales)
+• Books (libros: envía en un .txt el capítulo que estás leyendo)
 
 Tu prueba gratuita cubre hasta el {fecha}. Cuando termine, para seguir recibiéndolas debes hacer tu pago y enviar el comprobante al correo de soporte que aparece al final de este correo, indicando tu nombre completo y tu cédula. Adjunta el comprobante como archivo con el clip 📎 (no lo subas como imagen) para que pueda ser procesado correctamente.'),
     ('bienvenida_pago_cuerpo',
@@ -142,7 +154,19 @@ Tu prueba gratuita cubre hasta el {fecha}. Cuando termine, para seguir recibién
 
 Cómo funciona: de lunes a sábado recibirás un correo con un archivo adjunto con tus tarjetas del día (oraciones en inglés con su traducción y audio). Ábrelo con Anki para importarlo.
 
-Para empezar a recibir contenido para estudiar, envíanos el enlace del video de YouTube que quieras estudiar, respondiendo a este mismo correo.
+Para empezar a recibir contenido, envíanos un correo NUEVO a la misma dirección desde la que te llegó este (no uses «Responder») con el enlace del video de YouTube que quieras estudiar, y escribe en el asunto el nombre del mazo. Por ejemplo, asunto: Movies
+
+Estos son los mazos. Guarda esta lista para saber a cuál pertenece tu contenido:
+• English Immersion (lo que se ve en clase; ese lo cargamos nosotros)
+• Blogs (blogs y vlogs en video)
+• Podcast (episodios de podcast)
+• Movies (películas)
+• Shows (series y programas de TV)
+• Comedy (comedia y humor)
+• Talks (conferencias y charlas)
+• News (noticias)
+• Documentaries (documentales)
+• Books (libros: envía en un .txt el capítulo que estás leyendo)
 
 Cuando se acerque el fin de tu mes pagado te avisaremos. Para renovar, haz tu pago y envía el comprobante al correo de soporte que aparece al final de este correo, indicando tu nombre completo y tu cédula. Adjunta el comprobante como archivo con el clip 📎 (no lo subas como imagen) para que pueda ser procesado correctamente.'),
     ('pago_asunto',

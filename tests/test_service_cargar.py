@@ -120,7 +120,7 @@ def test_el_mismo_texto_para_otro_cliente_si_entra(api, conn):  # noqa: F811
 
 
 @pytest.mark.parametrize("oraciones, dice", [
-    (txt(3, mazo="nada"), "Validos: aula, blogs, podcast"),
+    (txt(3, mazo="nada"), "Validos: aula, blogs, books"),
     ("@deck: aula\nHello | Hola\nSin separador\n", "falta el separador"),
     ("", "No se indico el mazo"),
     ("@deck: aula\n", "no contiene ninguna oracion"),

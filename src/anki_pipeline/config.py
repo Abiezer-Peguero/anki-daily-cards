@@ -33,13 +33,21 @@ KOKORO_LANG = "a"           # 'a' = American English
 # Registro de mazos:  alias corto (minusculas, sin espacios)  ->  nombre EXACTO del mazo en Anki.
 # Cada archivo de oraciones declara su mazo con una linea '@deck: alias' (o con --deck alias).
 DECKS: dict[str, str] = {
-    "aula": "Inglés Inmersión",   # todo lo que ensenan en el aula
-    "blogs": "Blogs",              # blogs y videos (viajes, conversaciones, etc.)
-    "podcast": "Podcast",          # todo lo que sea podcast
+    "aula": "English Immersion",             # todo lo que ensenan en el aula
+    "blogs": "Blogs",                        # blogs y vlogs en video
+    "podcast": "Podcast",                    # episodios de podcast
+    "movies": "Movies",                      # peliculas
+    "shows": "Shows",                        # series y programas de TV
+    "comedy": "Comedy",                      # comedia y humor
+    "talks": "Talks",                        # conferencias y charlas
+    "news": "News",                          # noticias
+    "documentaries": "Documentaries",        # documentales
+    "books": "Books",                        # capitulos de libros (el cliente manda el texto)
     # "alias": "Nombre del mazo",   <- para agregar otro: alias en minusculas, sin espacios; nombre = como se vera en Anki
+    # Los mazos de clientes tambien van en los mensajes bienvenida_*_cuerpo y ultimo_lote (hay un test que lo comprueba).
 }
 DECK_NAME = DECKS["aula"]  # mazo por defecto para las funciones de bajo nivel
-MODEL_NAME = "Inglés Inmersión (Audio)"
+MODEL_NAME = "English Immersion (Audio)"
 MODEL_VERSION = 1  # subir SOLO si cambian los campos o las plantillas de la tarjeta (ver README)
 
 
