@@ -108,8 +108,8 @@ class CargaNueva(BaseModel):
     archivo: str | None = None
 
 
-_PIE_CARGAR = re.compile(r"\s*cargar\s+([A-Za-z0-9_-]{1,64})\s*", re.IGNORECASE)
-_PIE_MAL = "El pie de foto debe ser «cargar <código>» o «cargar clase»."
+_PIE_CARGAR = re.compile(r"\s*cargar\s+([A-Za-z0-9_-]{1,64})(?:\s+([0-9]{1,18}))?\s*", re.IGNORECASE)
+_PIE_MAL = "El pie de foto debe ser «cargar <código>», «cargar <código> <número>» o «cargar clase»."
 _AVISOS_DE_CARGA = {
     "cliente_inactivo": "Ese cliente está inactivo",
     "cliente_cancelado": "Ese cliente está cancelado",
@@ -136,6 +136,11 @@ def _mensaje_de_carga(carga: repo.Carga, mazo: str, repetidas: int) -> str:
             texto += " No tiene nada por delante."
     if repetidas:
         texto += f" Omití {_cuantos(repetidas, 'línea repetida', 'líneas repetidas')}."
+    if carga.pedido_id is not None:
+        texto += f" Cerré la petición {carga.pedido_id}."
+    if carga.abierta is not None:
+        texto += (f"\n⚠️ La petición {carga.abierta} sigue abierta y frena las siguientes. Si este .txt era de ella, "
+                  f"escribe: descartar {carga.abierta}")
     if carga.aviso:
         texto += f"\n⚠️ {_AVISOS_DE_CARGA[carga.aviso]}: hoy no recibiría lotes."
     return texto
@@ -335,6 +340,9 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             raise HTTPException(status_code=422, detail={"motivo": "pie_no_valido", "mensaje": _PIE_MAL})
         destino = pie.group(1).lower()
         codigo = None if destino == repo.CODIGO_DE_CLASE else destino
+        numero = int(pie.group(2)) if pie.group(2) else None
+        if numero is not None and codigo is None:
+            raise HTTPException(status_code=422, detail={"motivo": "pie_no_valido", "mensaje": _PIE_MAL})
         try:
             mazo, _limpio, pares, avisos = pipeline.parse_deck_sentences(cuerpo.oraciones)
             nombre = pending.clean_name(cuerpo.archivo)
@@ -342,7 +350,9 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             with _base_o_503(), connect() as conn:
                 carga = repo.cargar_contenido(
                     conn, codigo=codigo, titulo=titulo or "oraciones", deck_alias=mazo,
-                    pares=[(p.english, p.spanish) for p in pares])
+                    pares=[(p.english, p.spanish) for p in pares], pedido=numero)
+        except repo.PedidoNoExiste as exc:
+            raise HTTPException(status_code=404, detail={"motivo": "pedido_no_existe", "mensaje": str(exc)}) from exc
         except repo.ClienteNoExiste as exc:
             raise HTTPException(status_code=404, detail={"motivo": "cliente_no_existe", "mensaje": str(exc)}) from exc
         except repo.ContenidoRepetido as exc:
@@ -352,7 +362,8 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
 
         # Ya esta confirmado en la base: la transcripcion de la que salio deja de estar pendiente (DF3-62).
         store: JobStore = request.app.state.store
-        usada = pending.transcripcion_cargada(cuerpo.archivo, codigo, store.all_jobs())
+        # Con numero se sabe exactamente cual es; sin numero se busca por el nombre del archivo.
+        usada = carga.trabajo if carga.trabajo else pending.transcripcion_cargada(cuerpo.archivo, codigo, store.all_jobs())
         if usada is not None:
             try:
                 store.update(usada, cargado=True)
@@ -361,6 +372,7 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
                 usada = None
         datos = dataclasses.asdict(carga)
         datos.pop("contenido_id")  # id interno
+        datos.pop("trabajo")
         return {**datos, "mazo": mazo, "repetidas": len(avisos), "transcripcion_usada": usada is not None,
                 "mensaje": _mensaje_de_carga(carga, mazo, len(avisos))}
 

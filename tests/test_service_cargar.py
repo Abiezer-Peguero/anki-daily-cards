@@ -138,7 +138,7 @@ def test_un_pie_mal_escrito_no_guarda_nada_ni_se_repite(api, conn, pie):  # noqa
     cliente(conn)
     r = cargar(api, pie=pie)
     assert r.status_code == 422
-    assert r.json()["detail"]["mensaje"] == "El pie de foto debe ser «cargar <código>» o «cargar clase»."
+    assert r.json()["detail"]["mensaje"] == "El pie de foto debe ser «cargar <código>», «cargar <código> <número>» o «cargar clase»."
     assert contenidos(conn) == []
 
 

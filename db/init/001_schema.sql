@@ -50,6 +50,7 @@ CREATE TABLE contenidos (
     titulo       text   NOT NULL CHECK (btrim(titulo) <> ''),
     origen       text   NOT NULL CHECK (origen IN ('audio', 'enlace', 'texto')),
     enlace       text,
+    trabajo      text,   -- job_id de la descarga de una peticion por enlace (DF3-69); NULL en lo demas
     deck_alias   text   NOT NULL CHECK (btrim(deck_alias) <> ''),   -- primera linea del .txt: @deck: <alias> (P6 sigue abierto)
     estado       text   NOT NULL DEFAULT 'en_cola'
                  CHECK (estado IN ('en_cola', 'procesando', 'listo', 'completado', 'descartado')),

@@ -1,0 +1,154 @@
+"""Peticiones por enlace (Fase 4, DF3-67 y DF3-69): el enlace de un cliente entra a su cola, se descarga y transcribe al
+llegar, y el prompt espera a que termine lo anterior.
+
+POST /pedidos                        {url, cliente, deck, n_sentences?, language?}: crea la peticion y encola la descarga.
+GET  /pedidos/turno                  las que ya toca mandar al operador (`listo`) o fallaron (`fallido`).
+POST /pedidos/{numero}/entregado     el operador ya recibio el prompt.
+POST /pedidos/{numero}/descartar     no se va a procesar.
+El prompt de cada una sale de GET /jobs/{job_id}/prompt y las oraciones vuelven por /cargar con `cargar <codigo> <numero>`.
+"""
+from __future__ import annotations
+
+import logging
+import os
+from collections.abc import Callable
+from contextlib import AbstractContextManager
+from typing import Annotated, Any
+
+import psycopg
+from fastapi import APIRouter, Depends, HTTPException, Path, Request
+from pydantic import BaseModel, Field
+
+from anki_pipeline import config
+from anki_pipeline.decks import resolve_deck
+from service import antivirus, links, pipeline, repo, settings
+from service.jobs import FAILED, SUCCEEDED, JobStore
+from service.negocio import _base_o_503
+from service.security import require_api_key
+
+log = logging.getLogger("anki.service")
+
+Numero = Annotated[int, Path(ge=1, le=10**18, description="Numero de la peticion")]
+
+
+class PedidoNuevo(BaseModel):
+    url: str = Field(min_length=1, max_length=links.MAX_URL_CHARS)
+    cliente: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
+    deck: str = Field(min_length=1, max_length=40)
+    n_sentences: int | None = Field(default=None, ge=1, le=settings.MAX_LINES)
+    language: str = Field(default="en", pattern=r"^(auto|[a-z]{2,3})$")
+
+
+def _pie(p: repo.Pedido) -> str:
+    return f"cargar {p.codigo} {p.pedido_id}"
+
+
+def _quien(p: repo.Pedido) -> str:
+    return f"{p.nombre} ({p.codigo})"
+
+
+def _mazo(alias: str) -> str:
+    return config.DECKS.get(alias, alias)
+
+
+def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection]]) -> APIRouter:
+    router = APIRouter(prefix="/pedidos", dependencies=[Depends(require_api_key)])
+
+    @router.post("", status_code=202)
+    def crear(cuerpo: PedidoNuevo, request: Request) -> dict[str, Any]:
+        """404 cliente que no existe; 409 `cliente_no_activo` o `pedido_repetido`; 422 enlace o mazo no validos; 503
+        antivirus o base. Ningun error guarda nada."""
+        try:
+            url = links.validate_url(cuerpo.url)
+            antivirus.ensure_ready()
+            deck = resolve_deck(cuerpo.deck)[0]
+        except antivirus.AntivirusError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except (links.LinkError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail={"motivo": "pedido_no_valido", "mensaje": str(exc)}) from exc
+        store: JobStore = request.app.state.store
+
+        def fallo(job_id: str | None) -> bool:
+            job = store.get(job_id) if job_id else None
+            return job is None or job.status == FAILED
+
+        nuevo = None
+        try:
+            with _base_o_503(), connect() as conn:
+                p = repo.crear_pedido(conn, codigo=cuerpo.cliente, enlace=url, deck_alias=deck, reintentable=fallo)
+                job = store.create("descargar", client_ref=p.codigo, language=cuerpo.language, deck=deck,
+                                   n_sentences=cuerpo.n_sentences, input_file=pipeline.DOWNLOAD_AUDIO_NAME)
+                nuevo = job.job_id
+                (store.job_dir(nuevo) / pipeline.LINK_FILE).write_text(url, encoding="utf-8")
+                repo.guardar_trabajo_pedido(conn, p.pedido_id, nuevo)
+                delante = repo.pedido_tiene_delante(conn, p.pedido_id)
+        except BaseException as exc:  # la base no confirmo: el trabajo no debe quedar suelto
+            if nuevo:
+                store.discard(nuevo)
+            if isinstance(exc, repo.ClienteNoExiste):
+                raise HTTPException(404, {"motivo": "cliente_no_existe", "mensaje": str(exc)}) from exc
+            if isinstance(exc, repo.ClienteNoActivo):
+                raise HTTPException(409, {"motivo": "cliente_no_activo", "mensaje": str(exc)}) from exc
+            if isinstance(exc, repo.PedidoRepetido):
+                raise HTTPException(409, {"motivo": "pedido_repetido", "mensaje": str(exc)}) from exc
+            raise
+        request.app.state.worker.submit(nuevo)
+
+        mensaje = f"📥 Petición {p.pedido_id} de {_quien(p)}, mazo {_mazo(deck)}. Transcribiendo…"
+        if delante:
+            mensaje += " Tiene contenido por delante: te mando el .txt cuando le toque."
+        if p.periodo_vencido:
+            mensaje += "\n⚠️ Ese cliente tiene el período vencido."
+        return {"pedido_id": p.pedido_id, "codigo": p.codigo, "nombre": p.nombre, "deck": deck, "job_id": nuevo,
+                "status_url": f"/jobs/{nuevo}", "en_turno": not delante, "pie": _pie(p), "mensaje": mensaje}
+
+    @router.get("/turno")
+    def en_turno(request: Request) -> dict[str, Any]:
+        """Solo lectura. Las que se estan descargando o transcribiendo no salen todavia."""
+        with _base_o_503(), connect() as conn:
+            pedidos = repo.pedidos_en_turno(conn)
+        store: JobStore = request.app.state.store
+        salida = []
+        for p in pedidos:
+            job = store.get(p.trabajo) if p.trabajo else None
+            base = {"pedido_id": p.pedido_id, "codigo": p.codigo, "nombre": p.nombre, "deck": p.deck_alias,
+                    "job_id": p.trabajo, "pie": _pie(p)}
+            cabeza = f"Petición {p.pedido_id} de {_quien(p)}, mazo {_mazo(p.deck_alias)}."
+            if job is None or job.status == FAILED:
+                motivo = (job.error if job else None) or "no encuentro su trabajo"
+                salida.append({**base, "estado": "fallido", "archivo": None, "mensaje":
+                               f"❌ {cabeza} Falló: {motivo} Vuelve a mandar el enlace o escribe: descartar {p.pedido_id}"})
+            elif job.status == SUCCEEDED:
+                nombre = os.path.splitext(job.source_name or f"{p.codigo}__audio")[0]
+                salida.append({**base, "estado": "listo", "archivo": f"{nombre}.txt", "mensaje": cabeza})
+        return {"pedidos": salida}
+
+    @router.post("/{numero}/entregado")
+    def entregado(numero: Numero, request: Request) -> dict[str, Any]:
+        store: JobStore = request.app.state.store
+        try:
+            with _base_o_503(), connect() as conn:
+                fila = next((p for p in repo.pedidos_en_turno(conn) if p.pedido_id == numero), None)
+                job = store.get(fila.trabajo) if fila and fila.trabajo else None
+                titulo = os.path.splitext(job.source_name)[0] if job and job.source_name else None
+                repo.marcar_pedido_entregado(conn, numero, titulo)
+        except repo.PedidoNoExiste as exc:
+            raise HTTPException(404, {"motivo": "pedido_no_existe", "mensaje": str(exc)}) from exc
+        return {"pedido_id": numero}
+
+    @router.post("/{numero}/descartar")
+    def descartar(numero: Numero, request: Request) -> dict[str, Any]:
+        try:
+            with _base_o_503(), connect() as conn:
+                p = repo.descartar_pedido(conn, numero)
+        except repo.PedidoNoExiste as exc:
+            raise HTTPException(404, {"motivo": "pedido_no_existe", "mensaje": str(exc)}) from exc
+        store: JobStore = request.app.state.store
+        if p.trabajo and store.get(p.trabajo) is not None:
+            try:  # su transcripcion deja de estar pendiente
+                store.update(p.trabajo, cargado=True)
+            except (OSError, KeyError):
+                log.warning("no pude marcar la transcripcion como usada")
+        return {"pedido_id": p.pedido_id, "codigo": p.codigo, "mensaje": f"🗑️ Descarté la petición {p.pedido_id} de {_quien(p)}."}
+
+    return router

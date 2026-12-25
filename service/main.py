@@ -45,7 +45,7 @@ from starlette.datastructures import UploadFile
 
 from anki_pipeline.decks import resolve_deck
 from anki_pipeline.prompt import build_prompt
-from service import antivirus, db, inbox, links, negocio, pending, pipeline, settings, telegram
+from service import antivirus, db, inbox, links, negocio, pedidos, pending, pipeline, settings, telegram
 from service.jobs import FAILED, SUCCEEDED, Job, JobStore
 from service.security import require_api_key
 from service.settings import ConfigError
@@ -248,6 +248,7 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         }
 
     app.include_router(negocio.crear_router(connect))
+    app.include_router(pedidos.crear_router(connect))
 
     @app.get("/db/health", dependencies=[Depends(require_api_key)])
     def db_health() -> dict:

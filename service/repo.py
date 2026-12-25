@@ -5,7 +5,7 @@ llama decide cuando confirmar. Los errores esperados son excepciones propias; ni
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 import re
 import unicodedata
 from dataclasses import dataclass
@@ -284,7 +284,7 @@ def _cola(conn: psycopg.Connection[Any], cliente_id: int, registrado_en: datetim
     clase recibidos desde que se registro (DF3-20, DF3-31)."""
     return conn.execute(
         """
-        SELECT c.id,
+        SELECT c.id, c.recibido_en,
                (SELECT max(o.posicion) FROM oraciones o WHERE o.contenido_id = c.id) AS total,
                coalesce((SELECT max(e.hasta_pos) FROM entregas e
                           WHERE e.cliente_id = %(cli)s AND e.contenido_id = c.id AND e.estado <> 'descartado'), 0)
@@ -312,14 +312,20 @@ class Carga:
     delante_contenidos: int
     delante_oraciones: int
     aviso: str | None  # por que hoy no recibiria lotes: cliente_<estado> o periodo_vencido
+    pedido_id: int | None = None  # la peticion por enlace que cerro esta carga (DF3-69)
+    trabajo: str | None = None  # el job_id de la descarga de esa peticion
+    abierta: int | None = None  # peticion ya entregada al operador que sigue sin oraciones (se cargo sin numero)
 
 
 def cargar_contenido(
     conn: psycopg.Connection[Any], *, codigo: str | None, titulo: str, deck_alias: str,
-    pares: Sequence[tuple[str, str]],
+    pares: Sequence[tuple[str, str]], pedido: int | None = None,
 ) -> Carga:
     """Deja un contenido nuevo, con sus oraciones, al final de la cola de un cliente (`codigo`) o como contenido de
     clase (`codigo=None`). Todo o nada. No genera lotes ni audio: eso pasa el dia que toca.
+
+    Con `pedido` (DF3-69) las oraciones llenan esa peticion por enlace, que conserva su orden de llegada; debe ser de
+    ese cliente y seguir pendiente (PedidoNoExiste si no).
 
     Carga aunque el cliente hoy no pueda recibir (DF3-62) y lo dice en `aviso`. Lanza ClienteNoExiste,
     ContenidoRepetido o ValueError.
@@ -335,6 +341,12 @@ def cargar_contenido(
         if cli is None:
             raise ClienteNoExiste("No existe ese cliente.")
     cliente_id = cli["id"] if cli else None
+
+    peticion = None
+    if pedido is not None:
+        peticion = None if cli is None else _pedido_pendiente(conn, pedido, cli["id"])
+        if peticion is None:
+            raise PedidoNoExiste("Ese cliente no tiene una petición pendiente con ese número.")
 
     repetido = conn.execute(
         """
@@ -354,7 +366,8 @@ def cargar_contenido(
     aviso = None
     if cli is not None:
         delante = [c["total"] - c["entregadas"] for c in _cola(conn, cli["id"], cli["registrado_en"])
-                   if c["total"] and c["entregadas"] < c["total"]]
+                   if c["total"] and c["entregadas"] < c["total"]
+                   and (peticion is None or (c["recibido_en"], c["id"]) < (peticion["recibido_en"], peticion["id"]))]
         por_lote = cli["oraciones_por_lote"]
         lotes = len(simular(len(pares), 0, por_lote))
         if cli["estado"] != "activo":
@@ -362,15 +375,151 @@ def cargar_contenido(
         elif not esta_cubierto(_vence_el(conn, cli["id"]), _hoy(conn)):
             aviso = "periodo_vencido"
 
-    contenido_id = crear_contenido(
-        conn, cliente_id=cliente_id, titulo=titulo, origen="texto", deck_alias=deck_alias
-    )
+    if peticion is None:
+        contenido_id = crear_contenido(
+            conn, cliente_id=cliente_id, titulo=titulo, origen="texto", deck_alias=deck_alias
+        )
+    else:
+        contenido_id = peticion["id"]
+        conn.execute("UPDATE contenidos SET deck_alias = %s WHERE id = %s", (deck_alias, contenido_id))
     n = cargar_oraciones(conn, contenido_id, pares)
+    abierta = None
+    if cli is not None and peticion is None:
+        fila = conn.execute(
+            "SELECT id FROM contenidos WHERE cliente_id = %s AND origen = 'enlace' AND estado = 'procesando' ORDER BY id LIMIT 1",
+            (cli["id"],)).fetchone()
+        abierta = fila["id"] if fila else None
+
     return Carga(
         contenido_id=contenido_id, codigo=cli["codigo"] if cli else None, nombre=cli["nombre"] if cli else None,
         oraciones=n, lotes=lotes, por_lote=por_lote, delante_contenidos=len(delante),
         delante_oraciones=sum(delante), aviso=aviso,
+        pedido_id=peticion["id"] if peticion else None, trabajo=peticion["trabajo"] if peticion else None,
+        abierta=abierta,
     )
+
+
+# ------------------------------------------------------------------ peticiones por enlace (DF3-67, DF3-69)
+class PedidoNoExiste(Exception):
+    """No hay una peticion pendiente con ese numero."""
+
+
+class PedidoRepetido(Exception):
+    """Ese enlace ya esta en la cola de ese cliente."""
+
+
+class ClienteNoActivo(Exception):
+    """DF3-16: solo se atienden peticiones de clientes activos."""
+
+
+@dataclass(frozen=True)
+class Pedido:
+    pedido_id: int
+    codigo: str
+    nombre: str
+    deck_alias: str
+    trabajo: str | None
+    periodo_vencido: bool = False
+
+
+def _pedido_pendiente(conn: psycopg.Connection[Any], pedido_id: int, cliente_id: int | None = None) -> dict[str, Any] | None:
+    """La fila (bloqueada) de una peticion que todavia no tiene oraciones, o None."""
+    if not 0 < pedido_id < 2**62:
+        return None
+    return conn.execute(
+        "SELECT id, cliente_id, trabajo, recibido_en FROM contenidos WHERE id = %s AND origen = 'enlace' "
+        "AND estado IN ('en_cola', 'procesando') AND (%s::integer IS NULL OR cliente_id = %s::integer) FOR UPDATE",
+        (pedido_id, cliente_id, cliente_id),
+    ).fetchone()
+
+
+def crear_pedido(
+    conn: psycopg.Connection[Any], *, codigo: str, enlace: str, deck_alias: str,
+    reintentable: Callable[[str | None], bool],
+) -> Pedido:
+    """Deja el enlace de un cliente en su cola, sin oraciones (estado 'en_cola').
+
+    El mismo enlace del mismo cliente se rechaza (PedidoRepetido), salvo que `reintentable(job_id)` diga que su
+    descarga fallo: entonces se usa la misma peticion. Lanza ClienteNoExiste o ClienteNoActivo.
+    """
+    cli = conn.execute(
+        "SELECT id, codigo, nombre, estado FROM clientes WHERE codigo = %s FOR UPDATE", (codigo.strip().lower(),)
+    ).fetchone()
+    if cli is None:
+        raise ClienteNoExiste("No existe ese cliente.")
+    if cli["estado"] != "activo":
+        raise ClienteNoActivo(f"Ese cliente está {cli['estado']}.")
+    previa = conn.execute(
+        "SELECT id, estado, trabajo FROM contenidos WHERE cliente_id = %s AND origen = 'enlace' AND enlace = %s "
+        "AND estado <> 'descartado' ORDER BY id LIMIT 1", (cli["id"], enlace)
+    ).fetchone()
+    if previa is None:
+        pedido_id = crear_contenido(
+            conn, cliente_id=cli["id"], titulo=enlace[:200], origen="enlace", enlace=enlace, deck_alias=deck_alias)
+    elif previa["estado"] == "en_cola" and reintentable(previa["trabajo"]):
+        pedido_id = previa["id"]
+        conn.execute("UPDATE contenidos SET deck_alias = %s WHERE id = %s", (deck_alias, pedido_id))
+    else:
+        raise PedidoRepetido(f"Ese enlace ya lo pidió {cli['nombre']} ({cli['codigo']}): petición {previa['id']}.")
+    vencido = not esta_cubierto(_vence_el(conn, cli["id"]), _hoy(conn))
+    return Pedido(pedido_id, cli["codigo"], cli["nombre"], deck_alias, None, vencido)
+
+
+def guardar_trabajo_pedido(conn: psycopg.Connection[Any], pedido_id: int, job_id: str) -> None:
+    conn.execute("UPDATE contenidos SET trabajo = %s WHERE id = %s", (job_id, pedido_id))
+
+
+# Lo que un cliente tiene ANTES de la peticion `c`: contenido propio sin terminar de entregar, otra peticion ya entregada al
+# operador, o una peticion mas antigua. El contenido de clase no la frena (DF3-67).
+_DELANTE = (
+    "EXISTS (SELECT 1 FROM contenidos p WHERE p.cliente_id = c.cliente_id AND p.id <> c.id "
+    "AND (p.estado IN ('listo', 'procesando') OR (p.estado = 'en_cola' AND (p.recibido_en, p.id) < (c.recibido_en, c.id))))"
+)
+
+
+def pedido_tiene_delante(conn: psycopg.Connection[Any], pedido_id: int) -> bool:
+    fila = conn.execute(f"SELECT {_DELANTE} AS delante FROM contenidos c WHERE c.id = %s", (pedido_id,)).fetchone()
+    return bool(fila and fila["delante"])
+
+
+def pedidos_en_turno(conn: psycopg.Connection[Any]) -> list[Pedido]:
+    """Peticiones a las que les toca: aun no entregadas al operador y sin nada del cliente por delante."""
+    filas = conn.execute(
+        "SELECT c.id, c.deck_alias, c.trabajo, cl.codigo, cl.nombre FROM contenidos c "
+        "JOIN clientes cl ON cl.id = c.cliente_id "
+        f"WHERE c.origen = 'enlace' AND c.estado = 'en_cola' AND c.trabajo IS NOT NULL AND NOT {_DELANTE} "
+        "ORDER BY c.recibido_en, c.id"
+    ).fetchall()
+    return [Pedido(f["id"], f["codigo"], f["nombre"], f["deck_alias"], f["trabajo"]) for f in filas]
+
+
+def marcar_pedido_entregado(conn: psycopg.Connection[Any], pedido_id: int, titulo: str | None = None) -> None:
+    """El operador ya recibio el .txt de la peticion: queda 'procesando'. Repetirlo no cambia nada."""
+    if _pedido_pendiente(conn, pedido_id) is None:
+        raise PedidoNoExiste("No hay una petición pendiente con ese número.")
+    conn.execute(
+        "UPDATE contenidos SET estado = 'procesando', titulo = coalesce(%s, titulo) WHERE id = %s",
+        (titulo or None, pedido_id))
+
+
+def descartar_pedido(conn: psycopg.Connection[Any], pedido_id: int) -> Pedido:
+    """`descartar <numero>`: la peticion no se va a procesar y deja de frenar a las siguientes."""
+    fila = _pedido_pendiente(conn, pedido_id)
+    if fila is None:
+        raise PedidoNoExiste("No hay una petición pendiente con ese número.")
+    conn.execute("UPDATE contenidos SET estado = 'descartado' WHERE id = %s", (pedido_id,))
+    d = conn.execute(
+        "SELECT c.deck_alias, cl.codigo, cl.nombre FROM contenidos c JOIN clientes cl ON cl.id = c.cliente_id "
+        "WHERE c.id = %s", (pedido_id,)).fetchone()
+    return Pedido(pedido_id, d["codigo"], d["nombre"], d["deck_alias"], fila["trabajo"])
+
+
+def _queda_contenido_propio(conn: psycopg.Connection[Any], cliente_id: int, contenido_id: int) -> bool:
+    """Si al cliente le queda contenido SUYO aparte de `contenido_id` (cargado sin terminar de entregar, o un enlace
+    esperando): entonces no es el ultimo y no se le pide otro (aviso de ultimo lote, DF3-11, DF3-70). El de clase no cuenta."""
+    return conn.execute(
+        "SELECT 1 FROM contenidos WHERE cliente_id = %s AND id <> %s AND estado IN ('en_cola', 'procesando', 'listo') LIMIT 1",
+        (cliente_id, contenido_id)).fetchone() is not None
 
 
 # ------------------------------------------------------------------ lotes
@@ -483,7 +632,7 @@ def preparar_envio(conn: psycopg.Connection[Any], codigo: str, numero_lote: int,
     lote = _cargar_lote(conn, entrega_id, ya_generado=False)
     email = conn.execute("SELECT email FROM clientes WHERE id = %s", (cliente_id,)).fetchone()["email"]
     texto = mensaje(conn, "correo_cuerpo", lote.nombre)
-    if lote.cierra_contenido:
+    if lote.cierra_contenido and not _queda_contenido_propio(conn, cliente_id, lote.contenido_id):
         texto += "\n\n" + mensaje(conn, "ultimo_lote", lote.nombre)
     soporte = correo_soporte(conn)
     return Envio(lote, email, mensaje(conn, "correo_asunto", lote.nombre), con_pie_de_soporte(conn, texto, soporte), soporte)
