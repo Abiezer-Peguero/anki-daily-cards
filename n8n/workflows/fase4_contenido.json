@@ -1,0 +1,665 @@
+{
+  "name": "Fase 4 - Contenido de clientes por correo: avisa al operador y acusa recibo",
+  "nodes": [
+    {
+      "parameters": {
+        "mailbox": "INBOX",
+        "postProcessAction": "read",
+        "format": "simple",
+        "downloadAttachments": true,
+        "options": {}
+      },
+      "id": "179692a8-e02b-4ff4-a7f1-00366f5d152e",
+      "name": "Correo del negocio",
+      "type": "n8n-nodes-base.emailReadImap",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "// Lo que el servicio necesita de un correo nuevo del buzon del negocio.\nconst j = $input.item.json;\nconst bin = $input.item.binary || {};\nconst de = (typeof j.from === 'string') ? j.from\n  : ((j.from && (j.from.text || (j.from.value && j.from.value[0] && j.from.value[0].address))) || '');\nconst bruta = (j.from && j.from.value && j.from.value[0] && j.from.value[0].address)\n  || ((String(de).match(/<([^>]+)>/) || [])[1]) || String(de);\nconst direccion = String(bruta).trim().toLowerCase();\nconst adjuntos = Object.keys(bin).filter((k) => k.startsWith('attachment_')).map((k) => String((bin[k] && bin[k].fileName) || k).slice(0, 200)).slice(0, 100);\nconst auto = String((j.metadata && j.metadata['auto-submitted']) || '').toLowerCase().replace(/^auto-submitted:\\s*/, '').trim();\nconst automatico = (auto !== '' && auto !== 'no') || /^(mailer-daemon|postmaster|no-?reply)@/.test(direccion);\nconst texto = String(j.textPlain || j.text || '').slice(0, 100000);\nreturn { json: {\n  de: (direccion.includes('@') ? direccion : String(de)).slice(0, 320),\n  asunto: String(j.subject || '').trim().slice(0, 2000),\n  texto,\n  html: texto.trim() ? '' : String(j.textHtml || j.html || '').slice(0, 500000),\n  adjuntos,\n  automatico,\n} };"
+      },
+      "id": "1d8d2d2f-3e55-4f32-aed2-7db05ecce769",
+      "name": "Datos del correo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "http://host.docker.internal:8000/db/health",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "6b61d960-896d-420f-8427-9c3e62a2deb7",
+      "name": "Revisar base",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        480,
+        0
+      ],
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "43accdee-6557-453c-8dd6-9d77f32a7ba1",
+              "leftValue": "={{ $json.statusCode === 200 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9e1de021-3ecd-4d4c-b4fa-563bf93a2b7f",
+      "name": "¿Servicio listo?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "476d1905-206a-40ad-ab23-053a6c5b03ad",
+              "leftValue": "={{ $runIndex < 60 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "529a52ca-7ce1-47e0-a4a5-ded2f8bb8fe9",
+      "name": "¿Seguir esperando?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 60,
+        "unit": "seconds"
+      },
+      "id": "3fc9fb8b-aa01-49d0-b773-ba4d0c5aa416",
+      "name": "Esperar 1 min",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        420
+      ],
+      "webhookId": "2eb6aaaa-d271-4fd3-ac55-49f457bfe32b"
+    },
+    {
+      "parameters": {
+        "jsCode": "const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nreturn $('Datos del correo').all().map((i) => ({ json: { texto: ('⚠️ Llegó un correo al buzón del negocio de ' + esc(i.json.de.slice(0, 120))\n  + ': «' + esc((i.json.asunto || '(sin asunto)').slice(0, 150))\n  + '» y el servicio no respondió en 1 hora. No lo procesé: léelo en el buzón (quedó marcado como leído).').slice(0, 3500) } }));"
+      },
+      "id": "bef2ef8b-bc72-48e0-8d61-44ae06f1d636",
+      "name": "Textos sin servicio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1200,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// El servicio ya responde: se retoman los correos tal como se leyeron.\nreturn $('Datos del correo').all().map((i, n) => ({ json: i.json, pairedItem: { item: 0 } }));"
+      },
+      "id": "e6867069-7dbc-4b60-b52a-1c0e6ada2d7f",
+      "name": "Correos listos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/contenido/correo",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "211759b3-b6b6-43a9-9f33-6145ae5864b3",
+      "name": "Analizar contenido",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1200,
+        -60
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n// El texto y las lineas los decide el servicio; aqui solo se escapa para Telegram y cada linea queda lista para copiar.\nconst e = $('Correos listos').item.json;\nconst r = $input.item.json;\nconst b = r && r.statusCode === 200 ? r.body : null;\nif (!b) {\n  return { json: { texto: ('⚠️ Llegó un correo al buzón del negocio de ' + esc(e.de.slice(0, 120)) + ': «' + esc((e.asunto || '(sin asunto)').slice(0, 150))\n    + '» y no pude analizarlo' + (r && r.statusCode ? ' (HTTP ' + r.statusCode + ')' : '') + '. Léelo en el buzón (quedó marcado como leído).').slice(0, 3500), acuse: null } };\n}\nlet cuerpo = String(b.texto || '');\nif (cuerpo.length > 2000) cuerpo = cuerpo.slice(0, 2000) + '…';\nconst lineas = (b.comandos || []).map((c) => '<code>' + esc(c) + '</code>').join('\\n');\nreturn { json: { texto: esc(cuerpo) + (lineas ? '\\n' + lineas : ''), acuse: b.acuse || null } };"
+      },
+      "id": "61461fc3-37f6-4ebf-bf6f-a1215ba9642d",
+      "name": "Datos del aviso",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        -60
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "9ff6db34-b71b-447a-a3f4-5c5c8367a6b5",
+              "name": "chat_id",
+              "value": "REEMPLAZAR_CON_TU_CHAT_ID",
+              "type": "string"
+            },
+            {
+              "id": "18303745-0c71-46d6-b08f-f260d3e73b99",
+              "name": "texto",
+              "value": "={{ $json.texto }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8d528e96-ea11-48b1-838a-68e6ff770341",
+      "name": "Chat del operador",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1680,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.texto }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "b4740f4b-afcd-4010-b4ed-741c6cc2a9fd",
+      "name": "Avisar contenido",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1920,
+        -200
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4e79318f-4d3f-4713-a3ba-3ee396860aea",
+              "leftValue": "={{ !!$json.acuse }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f183a8cd-2be2-49e3-b8ff-89e6fb134b11",
+      "name": "¿Hay acuse?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1680,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "3d11d916-153a-4f85-9d07-b47478b589ad",
+              "name": "remitente",
+              "value": "Nombre del negocio <REEMPLAZAR_CON_EL_CORREO_DEL_NEGOCIO>",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "42b87735-c871-42ee-863a-b126656cb4fa",
+      "name": "Remitente del correo",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1920,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "4a305257-31f6-46c2-a98d-f2a831df8501",
+              "leftValue": "={{ !$json.remitente.includes('REEMPLAZAR') }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7bba27da-8324-4fa1-834f-18db2cf6a546",
+      "name": "¿Remitente configurado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2160,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $('Remitente del correo').first().json.remitente }}",
+        "toEmail": "={{ $('Datos del aviso').item.json.acuse.email }}",
+        "subject": "={{ $('Datos del aviso').item.json.acuse.asunto }}",
+        "emailFormat": "text",
+        "text": "={{ $('Datos del aviso').item.json.acuse.texto }}",
+        "options": {
+          "appendAttribution": false,
+          "replyTo": "={{ $('Datos del aviso').item.json.acuse.soporte || '' }}"
+        }
+      },
+      "id": "ca58cd2f-836a-452a-a1f0-ec948dc62b5d",
+      "name": "Enviar acuse",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2400,
+        60
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "633e447e-4d58-4739-a2e3-1213e1c36d96",
+              "leftValue": "={{ Array.isArray($json.accepted) && $json.accepted.length > 0 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "efa018a1-b1b2-434d-8653-44fdb056ca3e",
+      "name": "¿Acuse aceptado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2640,
+        40
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Chat del operador').first().json.chat_id }}",
+        "text": "={{ ('No le mandé «' + $('Datos del aviso').item.json.acuse.asunto + '» a ' + $('Datos del aviso').item.json.acuse.email + ': falta el correo del negocio en el nodo «Remitente del correo».').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "c01eb3c7-90b6-4a38-b082-f6b54eeb3cb0",
+      "name": "Avisar sin remitente",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2400,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "message",
+        "operation": "sendMessage",
+        "chatId": "={{ $('Chat del operador').first().json.chat_id }}",
+        "text": "={{ ('No pude mandar «' + $('Datos del aviso').item.json.acuse.asunto + '» a ' + $('Datos del aviso').item.json.acuse.email + ' (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'el servidor no aceptó el destinatario') + '). El aviso de arriba sigue valiendo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500) }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "e31ae19f-ad6b-45b9-a42b-76e6a06c87a5",
+      "name": "Avisar acuse no salió",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2880,
+        160
+      ]
+    }
+  ],
+  "connections": {
+    "Correo del negocio": {
+      "main": [
+        [
+          {
+            "node": "Datos del correo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Datos del correo": {
+      "main": [
+        [
+          {
+            "node": "Revisar base",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Revisar base": {
+      "main": [
+        [
+          {
+            "node": "¿Servicio listo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Servicio listo?": {
+      "main": [
+        [
+          {
+            "node": "Correos listos",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿Seguir esperando?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Seguir esperando?": {
+      "main": [
+        [
+          {
+            "node": "Esperar 1 min",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Textos sin servicio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Esperar 1 min": {
+      "main": [
+        [
+          {
+            "node": "Revisar base",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Textos sin servicio": {
+      "main": [
+        [
+          {
+            "node": "Chat del operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Correos listos": {
+      "main": [
+        [
+          {
+            "node": "Analizar contenido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Analizar contenido": {
+      "main": [
+        [
+          {
+            "node": "Datos del aviso",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Datos del aviso": {
+      "main": [
+        [
+          {
+            "node": "Chat del operador",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "¿Hay acuse?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat del operador": {
+      "main": [
+        [
+          {
+            "node": "Avisar contenido",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Hay acuse?": {
+      "main": [
+        [
+          {
+            "node": "Remitente del correo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Remitente del correo": {
+      "main": [
+        [
+          {
+            "node": "¿Remitente configurado?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Remitente configurado?": {
+      "main": [
+        [
+          {
+            "node": "Enviar acuse",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Avisar sin remitente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar acuse": {
+      "main": [
+        [
+          {
+            "node": "¿Acuse aceptado?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Avisar acuse no salió",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Acuse aceptado?": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Avisar acuse no salió",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "pinData": {}
+}

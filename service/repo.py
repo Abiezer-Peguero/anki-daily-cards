@@ -1006,6 +1006,30 @@ def cliente_por_correo(conn: psycopg.Connection[Any], correo: str) -> tuple[str,
     return None if fila is None else (fila["codigo"], fila["nombre"], fila["precio_mensual"])
 
 
+@dataclass(frozen=True)
+class ClienteDeContenido:
+    codigo: str
+    nombre: str
+    email: str
+    estado: str
+    periodo_vencido: bool
+    tiene_contenido: bool  # le queda contenido suyo por delante (el de clase no cuenta)
+
+
+def cliente_de_contenido(conn: psycopg.Connection[Any], correo: str) -> ClienteDeContenido | None:
+    """El cliente que escribio al buzon del negocio, o None (DF3-73). Solo lectura: nunca devuelve la cedula."""
+    f = conn.execute(
+        "SELECT id, codigo, nombre, email, estado FROM clientes WHERE email = %s", (correo.strip().lower(),)
+    ).fetchone()
+    if f is None:
+        return None
+    return ClienteDeContenido(
+        f["codigo"], f["nombre"], f["email"], f["estado"],
+        periodo_vencido=not esta_cubierto(_vence_el(conn, f["id"]), _hoy(conn)),
+        tiene_contenido=_queda_contenido_propio(conn, f["id"], 0),
+    )
+
+
 def cambiar_cliente(
     conn: psycopg.Connection[Any], identificador: str, *, correo: str | None = None, lote: int | None = None, nombre: str | None = None,
 ) -> ClienteCambiado:

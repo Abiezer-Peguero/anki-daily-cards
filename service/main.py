@@ -11,6 +11,7 @@ Endpoints:
     POST /lotes/hoy              (X-API-Key) reparto diario: el lote del dia de cada cliente activo (ver service/negocio.py)
     POST /clientes/{codigo}/lotes/{numero_lote}/enviado (X-API-Key) marca el lote como enviado (ver service/negocio.py)
     GET  /clientes/{codigo}/lotes/{numero_lote}/envio (X-API-Key) lo que n8n necesita para mandar el correo del lote (ver service/negocio.py)
+    POST /contenido/correo       (X-API-Key) que hacer con un correo de un cliente al buzon del negocio (ver service/contenido.py)
     POST /cargar                 (X-API-Key) pone en la cola las oraciones de un .txt con pie `cargar ...` (ver service/negocio.py)
     GET  /avisos/vencimiento     (X-API-Key) avisos de vencimiento que toca mandar hoy (ver service/negocio.py)
     POST /clientes/{codigo}/avisos/vencimiento/enviado (X-API-Key) registra que ese aviso ya se mando (ver service/negocio.py)
@@ -45,7 +46,7 @@ from starlette.datastructures import UploadFile
 
 from anki_pipeline.decks import resolve_deck
 from anki_pipeline.prompt import build_prompt
-from service import antivirus, db, inbox, links, negocio, pedidos, pending, pipeline, settings, telegram
+from service import antivirus, contenido, db, inbox, links, negocio, pedidos, pending, pipeline, settings, telegram
 from service.jobs import FAILED, SUCCEEDED, Job, JobStore
 from service.security import require_api_key
 from service.settings import ConfigError
@@ -249,6 +250,7 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
 
     app.include_router(negocio.crear_router(connect))
     app.include_router(pedidos.crear_router(connect))
+    app.include_router(contenido.crear_router(connect))
 
     @app.get("/db/health", dependencies=[Depends(require_api_key)])
     def db_health() -> dict:
