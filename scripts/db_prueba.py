@@ -4,6 +4,7 @@
     uv run python -m scripts.db_prueba crear tu@correo.com   # igual, pero con tu correo para recibir el envio de prueba
     uv run python -m scripts.db_prueba crear2 [tu@correo.com]  # segundo cliente `prueba_lote2` (varios lotes a la vez); su correo debe ser DISTINTO al del primero (el correo es unico)
     uv run python -m scripts.db_prueba crear tu@correo.com dias=2   # prueba que termina en 2 dias: cae en la ventana del aviso de vencimiento (3 dias)
+    uv run python -m scripts.db_prueba crear tu@correo.com vacio   # sin oraciones en cola: para probar peticiones por enlace
     uv run python -m scripts.db_prueba borrar    # borra los dos clientes de prueba y todo lo suyo (nunca toca a otros clientes)
 
 Las cedulas de aqui son inventadas (001-0000000-1 y 001-0000000-2). Se guardan con la CEDULA_HMAC_KEY de tu .env si existe, para que
@@ -41,7 +42,7 @@ def _clave() -> bytes:
 N_ORACIONES = 25
 
 
-def crear(email: str = EMAIL, codigo: str = CODIGO, dias: int = 7) -> int:
+def crear(email: str = EMAIL, codigo: str = CODIGO, dias: int = 7, vacio: bool = False) -> int:
     nombre, cedula = CLIENTES[codigo]
     with db.connect() as conn:
         if conn.execute("SELECT 1 FROM clientes WHERE codigo = %s", (codigo,)).fetchone():
@@ -52,6 +53,10 @@ def crear(email: str = EMAIL, codigo: str = CODIGO, dias: int = 7) -> int:
             conn, codigo=codigo, nombre=nombre, email=email, cedula=cedula, plan="unico",
             clave_hmac=_clave(), oraciones_por_lote=10, prueba_hasta=hoy + timedelta(days=dias),
         )
+        if vacio:
+            print(f"Creado el cliente '{codigo}' (id {cliente_id}) sin oraciones en cola, lotes de 10, "
+                  f"prueba hasta {hoy + timedelta(days=dias)}.")
+            return 0
         contenido_id = repo.crear_contenido(
             conn, cliente_id=cliente_id, titulo="Contenido de prueba", origen="texto", deck_alias="aula"
         )
@@ -90,7 +95,7 @@ def main(argv: list[str]) -> int:
     extras = argv[2:]
     correo = next((a for a in extras if "@" in a), None)
     dias_txt = next((a[5:] for a in extras if a.startswith("dias=")), None)
-    resto = [a for a in extras if a != correo and not a.startswith("dias=")]
+    resto = [a for a in extras if a != correo and a != "vacio" and not a.startswith("dias=")]
     ok = (
         (comando == "borrar" and not extras)
         or (comando in ("crear", "crear2") and not resto and len([a for a in extras if "@" in a]) <= 1
@@ -98,13 +103,13 @@ def main(argv: list[str]) -> int:
             and (dias_txt is None or (dias_txt.isdigit() and 0 <= int(dias_txt) <= 60)))
     )
     if not ok:
-        print("Uso: uv run python -m scripts.db_prueba crear [correo] [dias=N]|crear2 [correo] [dias=N]|borrar   (N entre 0 y 60; por defecto 7)")
+        print("Uso: uv run python -m scripts.db_prueba crear [correo] [dias=N] [vacio]|crear2 [correo] [dias=N] [vacio]|borrar   (N entre 0 y 60; por defecto 7)")
         return 2
     settings.load_env()
     if comando == "borrar":
         return borrar()
     codigo, correo_por_defecto = (CODIGO, EMAIL) if comando == "crear" else (CODIGO2, EMAIL2)
-    return crear(correo or correo_por_defecto, codigo, int(dias_txt) if dias_txt is not None else 7)
+    return crear(correo or correo_por_defecto, codigo, int(dias_txt) if dias_txt is not None else 7, "vacio" in extras)
 
 
 if __name__ == "__main__":
