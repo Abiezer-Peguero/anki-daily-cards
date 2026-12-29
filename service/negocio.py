@@ -4,6 +4,8 @@
                                    enviar) y se asegura de que su .apkg tenga un trabajo `armar` (DF3-36): lo
                                    encola si el lote es nuevo o si el trabajo anterior fallo o se perdio. La
                                    respuesta trae `lote.job_id`; el avance se consulta en GET /jobs/{job_id}.
+    GET  /avisos/contenido         viernes y sabado (DF3-75): a quien le falta contenido para su proximo envio; y
+    POST /clientes/{codigo}/avisos/contenido/enviado   anota que ese aviso ya se mando.
     POST /lotes/hoy                el reparto diario (DF3-37): para cada cliente activo genera el lote del dia (o
                                    devuelve el que sigue sin enviar) con su .apkg en la cola. De lunes a sabado; el
                                    domingo no genera nada. A quien ya tiene el lote de hoy no le genera otro.
@@ -43,6 +45,7 @@ import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from pydantic import BaseModel, Field
 
+from anki_pipeline import config
 from service import pending, pipeline, repo
 from service.jobs import QUEUED, RUNNING, SUCCEEDED, JobStore
 from service.security import require_api_key
@@ -62,13 +65,19 @@ class AvisoEnviado(BaseModel):
     vence_el: date
 
 
+class AvisoContenidoEnviado(BaseModel):
+    """Cuerpo de POST .../avisos/contenido/enviado: la `semana` del aviso que se mando."""
+
+    semana: date
+
+
 class ClienteNuevo(BaseModel):
     """Cuerpo de POST /clientes. La cedula nunca se devuelve ni se repite en un error."""
 
     cedula: str
     email: str
     nombre: str
-    lote: int = 10
+    lote: int = repo.POR_ENVIO
     codigo: str | None = None
     con_prueba: bool = True  # False = paga desde el primer dia, sin prueba gratis (DF3-57)
 
@@ -125,15 +134,17 @@ def _cuantos(n: int, uno: str, varios: str) -> str:
 def _mensaje_de_carga(carga: repo.Carga, mazo: str, repetidas: int) -> str:
     oraciones = _cuantos(carga.oraciones, "oración", "oraciones")
     if carga.codigo is None:
-        texto = f"✅ Cargué {oraciones} como contenido de clase, mazo {mazo}. Lo reciben los clientes ya registrados."
+        texto = f"✅ Cargué {oraciones} como contenido de clase, mazo {mazo}. Lo reciben los clientes ya registrados, desde mañana."
     else:
-        texto = (f"✅ Cargué {oraciones} en la cola de {carga.nombre} ({carga.codigo}), mazo {mazo}: "
-                 f"{_cuantos(carga.lotes, 'lote', 'lotes')} de {carga.por_lote}.")
-        if carga.delante_contenidos:
-            texto += (f" Va detrás de {_cuantos(carga.delante_contenidos, 'contenido', 'contenidos')} con "
-                      f"{_cuantos(carga.delante_oraciones, 'oración', 'oraciones')} por entregar.")
+        texto = f"✅ Cargué {oraciones} en la cola de {carga.nombre} ({carga.codigo}), mazo {mazo}. "
+        envios, sobran = divmod(carga.del_mazo, carga.por_lote)
+        if not envios:
+            texto += f"Tiene {carga.del_mazo} de {carga.por_lote} en ese mazo: faltan {carga.por_lote - sobran}."
         else:
-            texto += " No tiene nada por delante."
+            texto += (f"Tiene {carga.del_mazo} en ese mazo: {_cuantos(envios, 'envío', 'envíos')} de {carga.por_lote}"
+                      + (f" y sobran {sobran}." if sobran else "."))
+        if carga.mazo_antes:
+            texto += f" Antes va el mazo {carga.mazo_antes}."
     if repetidas:
         texto += f" Omití {_cuantos(repetidas, 'línea repetida', 'líneas repetidas')}."
     if carga.pedido_id is not None:
@@ -142,7 +153,7 @@ def _mensaje_de_carga(carga: repo.Carga, mazo: str, repetidas: int) -> str:
         texto += (f"\n⚠️ La petición {carga.abierta} sigue abierta y frena las siguientes. Si este .txt era de ella, "
                   f"escribe: descartar {carga.abierta}")
     if carga.aviso:
-        texto += f"\n⚠️ {_AVISOS_DE_CARGA[carga.aviso]}: hoy no recibiría lotes."
+        texto += f"\n⚠️ {_AVISOS_DE_CARGA[carga.aviso]}: hoy no recibiría envíos."
     return texto
 
 
@@ -214,7 +225,8 @@ DOMINGO = 6  # date.weekday(): el plan es de lunes a sabado (DF3-37)
 
 def _pedir_lote(
     connect: Callable[[], AbstractContextManager[psycopg.Connection]], store: JobStore, worker: Any, *,
-    cliente_id: int | None = None, codigo: str | None = None, hoy: date | None = None, un_lote_por_dia: bool = False,
+    cliente_id: int | None = None, codigo: str | None = None, hoy: date | None = None, reparto: bool = False,
+    clase: bool = False,
 ) -> tuple[repo.Lote | None, str | None, date | None]:
     """El lote del cliente, con su trabajo `armar` asegurado, en UNA transaccion. Devuelve (lote, motivo, vence_el).
 
@@ -226,11 +238,10 @@ def _pedir_lote(
         with connect() as conn:
             if cliente_id is None:
                 cliente_id = repo.id_por_codigo(conn, codigo or "")
-            lote = repo.siguiente_lote(conn, cliente_id, hoy=hoy, un_lote_por_dia=un_lote_por_dia)
+            lote = repo.siguiente_lote(conn, cliente_id, hoy=hoy, reparto=reparto, clase=clase)
             if lote is not None:
                 lote = _asegurar_apkg(conn, store, lote, creados)
-            motivo = None if lote is not None else repo.motivo_sin_lote(
-                conn, cliente_id, hoy=hoy, un_lote_por_dia=un_lote_por_dia)
+            motivo = None if lote is not None else repo.motivo_sin_lote(conn, cliente_id, hoy=hoy, reparto=reparto)
             vence = repo.vence_el(conn, cliente_id)
     except BaseException:  # la transaccion se deshizo: los trabajos creados no deben quedar sueltos
         for job_id in creados:
@@ -246,8 +257,9 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
 
     @router.post("/clientes/{codigo}/lote")
     def siguiente_lote(codigo: CodigoCliente, request: Request) -> dict[str, Any]:
-        """Siguiente lote del cliente. Si hoy no le toca ninguno responde 200 con `lote: null` y el `motivo`
-        (`cliente_inactivo`, `periodo_vencido` o `sin_contenido`). Si ya habia un lote generado sin enviar,
+        """Siguiente envio del cliente, a mano (sin la regla de uno por semana): el semanal si alcanza, y si no, el contenido de
+        clase pendiente. Si no hay ninguno responde 200 con `lote: null` y el `motivo` (`cliente_inactivo`,
+        `periodo_vencido`, `faltan_oraciones` o `sin_contenido`). Si ya habia uno generado sin enviar,
         devuelve ese mismo (`ya_generado: true`). `vence_el` es el primer dia sin cobertura de pago.
         El lote trae `job_id`, el trabajo que arma su .apkg (DF3-36): si no tenia uno vigente se crea y se encola
         aqui. 409 `lote_no_armable` si sus oraciones o su mazo no sirven para armar el .apkg (no queda reservado nada)."""
@@ -255,6 +267,11 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             with _base_o_503():
                 lote, motivo, vence = _pedir_lote(
                     connect, request.app.state.store, request.app.state.worker, codigo=codigo)
+                if lote is None:
+                    de_clase, _, _ = _pedir_lote(
+                        connect, request.app.state.store, request.app.state.worker, codigo=codigo, clase=True)
+                    if de_clase is not None:
+                        lote, motivo = de_clase, None
         except repo.ClienteNoExiste as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except LoteNoArmable as exc:
@@ -408,12 +425,13 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
 
     @router.post("/lotes/hoy")
     def lotes_de_hoy(request: Request) -> dict[str, Any]:
-        """El reparto del dia (DF3-37): recorre los clientes activos y, para cada uno, genera su lote (o devuelve el
-        que sigue sin enviar, con `ya_generado: true`) y encola su .apkg. A quien ya tiene el lote de hoy no le genera
-        otro. Cada cliente va en su propia transaccion: si el lote de uno no se puede armar, los demas siguen.
-        Domingo (hora del negocio): `dia_habil: false` y nada generado. Llamarlo varias veces el mismo dia es seguro.
-        `lotes`: cada lote con su `vence_el`. `sin_lote`: `codigo`, `motivo` (`periodo_vencido`, `sin_contenido`,
-        `ya_tiene_el_de_hoy`, `lote_no_armable` con su `mensaje`) y `vence_el`."""
+        """El reparto del dia (DF3-37, DF3-75): a cada cliente activo le genera, si toca, el contenido de clase cargado antes
+        de hoy y su envio semanal (60 oraciones exactas de un mazo; como mucho uno por semana), y encola sus .apkg. Lo que
+        siga sin enviar vuelve a salir (`ya_generado: true`). Cada envio va en su propia transaccion: si uno no se puede
+        armar, los demas siguen. Domingo (hora del negocio): `dia_habil: false` y nada generado. Repetirlo es seguro.
+        `lotes`: cada envio con su `vence_el` (un cliente puede salir dos veces: clase y semanal). `sin_lote`: los que no
+        reciben nada hoy: `codigo`, `motivo` (`periodo_vencido`, `sin_contenido`, `faltan_oraciones`,
+        `ya_tiene_el_de_esta_semana`, `lote_no_armable` con su `mensaje`) y `vence_el`."""
         lotes: list[dict[str, Any]] = []
         sin_lote: list[dict[str, Any]] = []
         with _base_o_503():
@@ -423,19 +441,51 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             if dia.weekday() == DOMINGO:
                 return {"fecha": dia.isoformat(), "dia_habil": False, "lotes": [], "sin_lote": []}
             for cliente_id, codigo in activos:
-                try:
-                    lote, motivo, vence = _pedir_lote(
-                        connect, request.app.state.store, request.app.state.worker,
-                        cliente_id=cliente_id, hoy=dia, un_lote_por_dia=True)
-                except LoteNoArmable as exc:
-                    sin_lote.append({"codigo": codigo, "motivo": "lote_no_armable", "mensaje": str(exc), "vence_el": None})
-                    continue
-                vence_el = vence.isoformat() if vence is not None else None
-                if lote is None:
-                    sin_lote.append({"codigo": codigo, "motivo": motivo, "vence_el": vence_el})
-                else:
-                    lotes.append({**_lote_a_json(lote), "vence_el": vence_el})
+                propios: list[dict[str, Any]] = []
+                sin: dict[str, Any] | None = None
+                for clase in (True, False):
+                    try:
+                        lote, motivo, vence = _pedir_lote(
+                            connect, request.app.state.store, request.app.state.worker,
+                            cliente_id=cliente_id, hoy=dia, reparto=True, clase=clase)
+                    except LoteNoArmable as exc:
+                        sin = {"codigo": codigo, "motivo": "lote_no_armable", "mensaje": str(exc), "vence_el": None}
+                        continue
+                    vence_el = vence.isoformat() if vence is not None else None
+                    if lote is not None:
+                        propios.append({**_lote_a_json(lote), "vence_el": vence_el})
+                    elif not clase:
+                        sin = {"codigo": codigo, "motivo": motivo, "vence_el": vence_el}
+                lotes += propios
+                if sin is not None and (not propios or sin["motivo"] == "lote_no_armable"):
+                    sin_lote.append(sin)
         return {"fecha": dia.isoformat(), "dia_habil": True, "lotes": lotes, "sin_lote": sin_lote}
+
+    @router.get("/avisos/contenido")
+    def avisos_de_contenido() -> dict[str, Any]:
+        """Viernes y sabado (DF3-75): a quien le falta contenido para su proximo envio. Solo lectura. Cada aviso trae
+        `operador` (el texto para el operador) y, si al cliente hay que escribirle (no le quedan enlaces por procesar),
+        `correo` con `email`, `asunto`, `texto` y `soporte`; si no, `correo: null`."""
+        with _base_o_503(), connect() as conn:
+            avisos = repo.avisos_de_contenido(conn, config.DECKS)
+        return {"avisos": [{
+            "codigo": a.codigo, "nombre": a.nombre, "semana": a.semana.isoformat(),
+            "operador": f"{a.nombre} ({a.codigo}): " + "; ".join(a.detalle)
+                        + ("" if a.email else ". Tiene enlaces por procesar: no le escribo."),
+            "correo": {"email": a.email, "asunto": a.asunto, "texto": a.texto, "soporte": a.soporte} if a.email else None,
+        } for a in avisos]}
+
+    @router.post("/clientes/{codigo}/avisos/contenido/enviado")
+    def aviso_de_contenido_enviado(codigo: CodigoCliente, cuerpo: AvisoContenidoEnviado) -> dict[str, Any]:
+        """Anota que el aviso de esa semana ya se mando. 404 si no existe el cliente; 409 `aviso_ya_enviado`."""
+        try:
+            with _base_o_503(), connect() as conn:
+                repo.marcar_aviso_contenido(conn, codigo, cuerpo.semana)
+        except repo.ClienteNoExiste as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except repo.AvisoYaEnviado as exc:
+            raise HTTPException(status_code=409, detail={"motivo": "aviso_ya_enviado", "mensaje": str(exc)}) from exc
+        return {"codigo": codigo.lower(), "semana": cuerpo.semana.isoformat()}
 
     @router.post("/reparto/iniciar")
     def iniciar_reparto() -> dict[str, Any]:

@@ -38,35 +38,43 @@ def lote(conn, cid):  # noqa: F811
     return nuevo
 
 
-def rango(l):
-    return (l.contenido_id, l.desde_pos, l.hasta_pos)
 
 
 def test_pide_la_api_key(api):  # noqa: F811
     assert cargar(api, headers={}).status_code == 401
 
 
-def test_25_oraciones_con_lote_10_salen_como_10_y_15(api, conn):  # noqa: F811
+def test_25_oraciones_con_envios_de_10_salen_como_10_y_10_y_sobran_5(api, conn):  # noqa: F811
     cid = cliente(conn)
     r = cargar(api)
     assert r.status_code == 200
     cuerpo = r.json()
-    assert (cuerpo["oraciones"], cuerpo["lotes"], cuerpo["por_lote"], cuerpo["mazo"]) == (25, 2, 10, "aula")
-    assert cuerpo["mensaje"] == ("✅ Cargué 25 oraciones en la cola de Cliente cristofer (cristofer), mazo aula: "
-                                 "2 lotes de 10. No tiene nada por delante.")
+    assert (cuerpo["oraciones"], cuerpo["del_mazo"], cuerpo["por_lote"], cuerpo["mazo"]) == (25, 25, 10, "aula")
+    assert cuerpo["mensaje"] == ("✅ Cargué 25 oraciones en la cola de Cliente cristofer (cristofer), mazo aula. "
+                                 "Tiene 25 en ese mazo: 2 envíos de 10 y sobran 5.")
     fila = contenidos(conn)[0]
     assert (fila["cliente_id"], fila["titulo"], fila["origen"], fila["estado"]) == (cid, "tema", "texto", "listo")
-    assert [lote(conn, cid).n_oraciones, lote(conn, cid).n_oraciones, lote(conn, cid)] == [10, 15, None]
+    assert [lote(conn, cid).n_oraciones, lote(conn, cid).n_oraciones, lote(conn, cid)] == [10, 10, None]
 
 
-def test_el_segundo_archivo_espera_a_que_termine_el_primero(api, conn):  # noqa: F811
+def test_dice_cuantas_faltan_y_que_mazo_va_antes(api, conn):  # noqa: F811
+    cliente(conn)
+    r = cargar(api, oraciones=txt(4))
+    assert r.json()["mensaje"].endswith("mazo aula. Tiene 4 de 10 en ese mazo: faltan 6.")
+    cargar(api, oraciones=txt(20, pref="Mas"))
+    r = cargar(api, oraciones=txt(30, mazo="podcast", pref="Pod"))
+    assert r.json()["mazo_antes"] == "aula"
+    assert r.json()["mensaje"].endswith("Tiene 30 en ese mazo: 3 envíos de 10. Antes va el mazo aula.")
+
+
+def test_el_segundo_archivo_del_mismo_mazo_se_junta_con_el_primero(api, conn):  # noqa: F811
     cid = cliente(conn)
     cargar(api)
-    r = cargar(api, oraciones=txt(12, pref="Other"))
-    assert (r.json()["delante_contenidos"], r.json()["delante_oraciones"]) == (1, 25)
-    assert "Va detrás de 1 contenido con 25 oraciones por entregar." in r.json()["mensaje"]
+    assert cargar(api, oraciones=txt(12, pref="Other")).json()["del_mazo"] == 37
     primero, segundo = [f["id"] for f in contenidos(conn)]
-    assert [rango(lote(conn, cid)) for _ in range(3)] == [(primero, 1, 10), (primero, 11, 25), (segundo, 1, 12)]
+    assert [lote(conn, cid).partes for _ in range(3)] == [
+        [(primero, 1, 10)], [(primero, 11, 20)], [(primero, 21, 25), (segundo, 1, 5)]]
+    assert lote(conn, cid) is None
 
 
 def test_dos_mazos_son_dos_contenidos(api, conn):  # noqa: F811
@@ -81,9 +89,8 @@ def test_cargar_a_mitad_de_un_envio_no_toca_lo_ya_enviado(api, conn):  # noqa: F
     cargar(api)
     primero = lote(conn, cid)
     r = cargar(api, oraciones=txt(8, pref="Other"))
-    assert r.json()["delante_oraciones"] == 15
-    siguiente = lote(conn, cid)
-    assert rango(siguiente) == (primero.contenido_id, 11, 25)
+    assert r.json()["del_mazo"] == 23
+    assert lote(conn, cid).partes == [(primero.partes[0][0], 11, 20)]
     assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 2
 
 
@@ -158,7 +165,7 @@ def test_las_lineas_repetidas_se_omiten_y_se_avisa(api, conn):  # noqa: F811
 def test_cargar_no_tiene_el_tope_de_300_lineas(api, conn):  # noqa: F811
     cliente(conn)
     r = cargar(api, oraciones=txt(301))
-    assert r.status_code == 200 and r.json()["lotes"] == 30
+    assert r.status_code == 200 and r.json()["del_mazo"] == 301
 
 
 @pytest.mark.parametrize("estado", ["inactivo", "cancelado", "bloqueado"])
@@ -166,7 +173,7 @@ def test_un_cliente_que_hoy_no_recibe_se_carga_con_aviso(api, conn, estado):  # 
     cliente(conn, estado=estado)
     r = cargar(api)
     assert r.status_code == 200 and r.json()["aviso"] == f"cliente_{estado}"
-    assert r.json()["mensaje"].endswith(f"⚠️ Ese cliente está {estado}: hoy no recibiría lotes.")
+    assert r.json()["mensaje"].endswith(f"⚠️ Ese cliente está {estado}: hoy no recibiría envíos.")
 
 
 def test_con_el_periodo_vencido_se_carga_con_aviso(api, conn):  # noqa: F811
@@ -181,11 +188,11 @@ def test_clase_lo_reciben_los_ya_registrados_y_no_los_nuevos(api, conn):  # noqa
     conn.execute("UPDATE clientes SET registrado_en = now() - interval '1 day' WHERE id = %s", (antes,))
     r = cargar(api, pie="cargar clase")
     assert r.json()["mensaje"] == ("✅ Cargué 25 oraciones como contenido de clase, mazo aula. "
-                                   "Lo reciben los clientes ya registrados.")
+                                   "Lo reciben los clientes ya registrados, desde mañana.")
     despues = cliente(conn, "ana", cedula="002-1234567-8")
     conn.execute("UPDATE clientes SET registrado_en = now() + interval '1 day' WHERE id = %s", (despues,))
-    assert lote(conn, antes).n_oraciones == 10
-    assert lote(conn, despues) is None
+    assert repo.siguiente_lote(conn, antes, clase=True).n_oraciones == 25
+    assert repo.siguiente_lote(conn, despues, clase=True) is None
 
 
 def test_clase_es_un_codigo_reservado(conn):  # noqa: F811

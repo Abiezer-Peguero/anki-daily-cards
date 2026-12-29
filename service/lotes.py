@@ -1,38 +1,42 @@
-"""Reglas de los lotes de oraciones (DF3-10, DF3-14). Modulo puro: no toca la base de datos ni el disco.
+"""Reglas del envio semanal (DF3-14, DF3-75, DF3-76). Modulo puro: no toca la base de datos ni el disco.
 
-Regla (DF3-10, E5): cada cliente recibe lotes de `por_lote` oraciones. Si lo que queda es MENOS DEL DOBLE de
-`por_lote`, el lote se lleva todo lo que queda, asi el sobrante nunca forma un lote chico aparte.
-  75 oraciones, lotes de 10 -> 10, 10, 10, 10, 10, 10, 15
-  70 oraciones, lotes de 15 -> 15, 15, 15, 25
-  7 oraciones, lotes de 10  -> 7 (menos de un lote completo: se envia como ultimo, E5 A)
+Cada cliente recibe como mucho un envio propio por semana, con EXACTAMENTE `oraciones_por_lote` oraciones (60 por
+defecto) de UN solo mazo, tomadas de sus contenidos en orden de llegada. Si no alcanzan, se espera: nada se manda
+incompleto, y lo que sobra queda para mas adelante.
+  contenidos de 100 y 30, envios de 60 -> 60 (del 1.o), 60 (40 del 1.o + 20 del 2.o), sobran 10
 """
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 
 SUNDAY = 6  # date.weekday(): lunes = 0 ... domingo = 6
+VIERNES = 4
+POR_ENVIO = 60  # oraciones de un envio semanal si el cliente no tiene otro numero
 
 
-def siguiente_rango(total: int, entregadas: int, por_lote: int) -> tuple[int, int] | None:
-    """(desde, hasta) del siguiente lote, con posiciones desde 1; None si ya no queda nada por entregar."""
-    if por_lote <= 0:
-        raise ValueError("por_lote debe ser mayor que 0.")
-    if total < 0 or entregadas < 0 or entregadas > total:
-        raise ValueError("Cifras incoherentes: total y entregadas deben cumplir 0 <= entregadas <= total.")
-    restantes = total - entregadas
-    if restantes == 0:
-        return None
-    tamano = restantes if restantes < 2 * por_lote else por_lote
-    return entregadas + 1, entregadas + tamano
+def repartir(pendientes: list[tuple[int, int, int]], tamano: int) -> list[tuple[int, int, int]]:
+    """Las partes (contenido, desde, hasta) de un envio de `tamano` oraciones exactas, o [] si no alcanzan.
+
+    `pendientes`: (contenido, ya entregadas, total) en orden de llegada. Las posiciones empiezan en 1.
+    """
+    if tamano <= 0:
+        raise ValueError("El tamano debe ser mayor que 0.")
+    partes, faltan = [], tamano
+    for contenido, entregadas, total in pendientes:
+        if entregadas < 0 or entregadas > total:
+            raise ValueError("Cifras incoherentes: total y entregadas deben cumplir 0 <= entregadas <= total.")
+        toma = min(faltan, total - entregadas)
+        if toma:
+            partes.append((contenido, entregadas + 1, entregadas + toma))
+            faltan -= toma
+        if not faltan:
+            return partes
+    return []
 
 
-def simular(total: int, entregadas: int, por_lote: int) -> list[tuple[int, int]]:
-    """Todos los lotes que faltan para terminar, en orden. Sirve para decir 'lote i de k'."""
-    lotes: list[tuple[int, int]] = []
-    while (rango := siguiente_rango(total, entregadas, por_lote)) is not None:
-        lotes.append(rango)
-        entregadas = rango[1]
-    return lotes
+def lunes_de(dia: date) -> date:
+    """El lunes de la semana de `dia`."""
+    return dia - timedelta(days=dia.weekday())
 
 
 def es_dia_de_envio(dia: date) -> bool:

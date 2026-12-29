@@ -153,7 +153,7 @@ def test_genera_el_primer_lote_y_luego_devuelve_el_mismo_sin_enviar(api, conn): 
     assert r.status_code == 200
     cuerpo = r.json()
     lote = cuerpo["lote"]
-    assert (lote["numero_lote"], lote["desde_pos"], lote["hasta_pos"], lote["n_oraciones"]) == (1, 1, 10, 10)
+    assert (lote["numero_lote"], lote["partes"][0][1:], lote["n_oraciones"]) == (1, [1, 10], 10)
     assert (lote["indice_en_contenido"], lote["total_lotes_contenido"], lote["faltan_despues"]) == (1, 2, 15)
     assert (lote["codigo"], lote["deck_alias"], lote["estado"], lote["ya_generado"]) == ("cristofer", "aula", "generado", False)
     assert "cliente_id" not in lote
@@ -235,18 +235,18 @@ def test_marca_el_lote_como_enviado_y_el_siguiente_continua_donde_quedo(api, con
     assert r.status_code == 200
     cuerpo = r.json()
     lote = cuerpo["lote"]
-    assert (lote["numero_lote"], lote["estado"], lote["desde_pos"], lote["hasta_pos"]) == (1, "enviado", 1, 10)
+    assert (lote["numero_lote"], lote["estado"], lote["partes"][0][1:]) == (1, "enviado", [1, 10])
     assert lote["codigo"] == "cristofer" and "cliente_id" not in lote
     assert cuerpo["vence_el"] == (date.today() + timedelta(days=31)).isoformat()  # noqa: DTZ011
     fila = estado_entrega(conn)
     assert fila["estado"] == "enviado" and fila["enviado_en"] is not None
-    siguiente = pedir_lote(api).json()["lote"]  # quedan 15 (< 2 x 10): el lote 2 se lleva todo lo que falta
-    assert (siguiente["numero_lote"], siguiente["desde_pos"], siguiente["hasta_pos"]) == (2, 11, 25)
-    assert siguiente["cierra_contenido"] is True and siguiente["ya_generado"] is False
+    siguiente = pedir_lote(api).json()["lote"]  # quedan 15: salen 10 exactas y sobran 5
+    assert (siguiente["numero_lote"], siguiente["partes"][0][1:], siguiente["faltan_despues"]) == (2, [11, 20], 5)
+    assert siguiente["cierra_contenido"] is False and siguiente["ya_generado"] is False
 
 
 def test_enviar_el_lote_que_cierra_el_contenido_lo_deja_completado(api, conn):  # noqa: F811
-    cliente_con_lote(conn)
+    cliente_con_lote(conn, total=20)
     assert marcar(api, numero=1).status_code == 200
     pedir_lote(api)
     assert conn.execute("SELECT estado FROM contenidos").fetchone()["estado"] != "completado"
@@ -387,7 +387,7 @@ def test_sin_lote_no_se_crea_ningun_trabajo(api, conn):  # noqa: F811
 def test_un_mazo_que_no_existe_es_409_y_no_deja_reservado_el_lote_ni_el_trabajo(api, conn):  # noqa: F811
     cid = cliente(conn)
     repo.cargar_oraciones(conn, repo.crear_contenido(conn, cliente_id=cid, titulo="x", origen="texto",
-                                                     deck_alias="mazo_que_no_existe"), [("Hello there.", "Hola.")] * 1)
+                                                     deck_alias="mazo_que_no_existe"), [("Hello there.", "Hola.")] * 10)
     r = pedir_lote(api)
     assert r.status_code == 409
     assert r.json()["detail"]["motivo"] == "lote_no_armable" and "mazo_que_no_existe" in r.json()["detail"]["mensaje"]
@@ -476,24 +476,24 @@ def test_el_domingo_no_se_genera_nada(api, conn, es_miercoles):  # noqa: F811
 
 
 def test_de_lunes_a_sabado_genera_el_lote_de_cada_cliente_con_su_apkg_y_dice_por_que_a_los_demas(api, conn, es_miercoles):  # noqa: F811
-    cliente_n(conn, 1, total=25)                                  # lote 1 de 10
-    cliente_n(conn, 2, total=12)                                  # 12 < 2 x 10: se lleva todo
+    cliente_n(conn, 1, total=25)                                  # envio de 10, sobran 15
+    cliente_n(conn, 2, total=8)                                   # no llega a 10: no sale nada
     cliente_n(conn, 3, estado="inactivo")                         # no sale en ningun lado
     cliente_n(conn, 4, total=0)                                   # sin contenido
     cliente_n(conn, 5, prueba=date(2026, 12, 10))                 # periodo vencido
     cuerpo = reparto(api).json()
     assert (cuerpo["fecha"], cuerpo["dia_habil"]) == ("2026-12-16", True)
-    assert [(x["codigo"], x["numero_lote"], x["desde_pos"], x["hasta_pos"], x["ya_generado"]) for x in cuerpo["lotes"]] == [
-        ("cli1", 1, 1, 10, False), ("cli2", 1, 1, 12, False)]
+    assert [(x["codigo"], x["numero_lote"], x["n_oraciones"], x["ya_generado"]) for x in cuerpo["lotes"]] == [("cli1", 1, 10, False)]
     assert all(x["vence_el"] == "2100-01-01" and "cliente_id" not in x for x in cuerpo["lotes"])
     assert cuerpo["sin_lote"] == [
+        {"codigo": "cli2", "motivo": "faltan_oraciones", "vence_el": "2100-01-01"},
         {"codigo": "cli4", "motivo": "sin_contenido", "vence_el": "2100-01-01"},
         {"codigo": "cli5", "motivo": "periodo_vencido", "vence_el": "2026-12-11"},
     ]
     ids = [x["job_id"] for x in cuerpo["lotes"]]
-    assert all(ids) and len(set(ids)) == 2
+    assert all(ids) and len(set(ids)) == 1
     assert sorted(j.job_id for j in trabajos(api)) == sorted(ids) and cola(api) == ids
-    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 2
+    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 1
 
 
 def test_llamarlo_dos_veces_el_mismo_dia_devuelve_los_mismos_lotes_sin_crear_nada(api, conn, es_miercoles):  # noqa: F811
@@ -508,18 +508,20 @@ def test_llamarlo_dos_veces_el_mismo_dia_devuelve_los_mismos_lotes_sin_crear_nad
     assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 2
 
 
-def test_quien_ya_recibio_el_de_hoy_no_recibe_otro_pero_si_manana(api, conn, es_miercoles):  # noqa: F811
+def test_quien_ya_recibio_el_de_la_semana_no_recibe_otro_hasta_el_lunes(api, conn, es_miercoles):  # noqa: F811
     cliente_n(conn, 1)
     reparto(api)
-    generado_el(conn, MIERCOLES)
     assert marcar(api, "cli1", 1).status_code == 200
-    cuerpo = reparto(api).json()
-    assert cuerpo["lotes"] == [] and cuerpo["sin_lote"] == [
-        {"codigo": "cli1", "motivo": "ya_tiene_el_de_hoy", "vence_el": "2100-01-01"}]
-    assert conn.execute("SELECT count(*) AS n FROM entregas").fetchone()["n"] == 1
-    es_miercoles["hoy"] = date(2026, 12, 17)
-    jueves = reparto(api).json()["lotes"]
-    assert [(x["codigo"], x["numero_lote"], x["desde_pos"], x["hasta_pos"]) for x in jueves] == [("cli1", 2, 11, 25)]
+    # `marcar` usa el reloj real; aqui se lleva a la fecha simulada
+    conn.execute("UPDATE entregas SET enviado_en = (%s::date + time '12:00') AT TIME ZONE 'America/Santo_Domingo'", (MIERCOLES,))
+    for dia in (MIERCOLES, date(2026, 12, 17), date(2026, 12, 19)):
+        es_miercoles["hoy"] = dia
+        cuerpo = reparto(api).json()
+        assert cuerpo["lotes"] == [] and cuerpo["sin_lote"] == [
+            {"codigo": "cli1", "motivo": "ya_tiene_el_de_esta_semana", "vence_el": "2100-01-01"}]
+    es_miercoles["hoy"] = date(2026, 12, 21)
+    lunes = reparto(api).json()["lotes"]
+    assert [(x["codigo"], x["numero_lote"], x["partes"][0][1:]) for x in lunes] == [("cli1", 2, [11, 20])]
 
 
 def test_el_endpoint_por_cliente_no_tiene_limite_diario(api, conn, es_miercoles):  # noqa: F811
@@ -594,12 +596,11 @@ def test_el_envio_solo_lee_no_marca_nada(api, conn):  # noqa: F811
     assert conn.execute("SELECT count(*) AS n FROM entregas WHERE enviado_en IS NOT NULL").fetchone()["n"] == 0
 
 
-def test_el_ultimo_lote_del_contenido_agrega_el_aviso_de_ultimo_lote(api, conn):  # noqa: F811
-    lote_listo(api, conn, total=8)  # 8 < 2 x 10: un solo lote, que cierra el contenido
+def test_el_correo_ya_no_lleva_aviso_de_ultimo_lote(api, conn):  # noqa: F811
+    lote_listo(api, conn, total=10)
     r = envio(api).json()
     assert r["cierra_contenido"] is True
-    assert r["texto"].endswith("\n\n" + repo.mensaje(conn, "ultimo_lote", "Cliente cristofer"))
-    assert r["texto"].startswith("Hola Cliente cristofer. Adjunto tu paquete")
+    assert r["texto"] == repo.mensaje(conn, "correo_cuerpo", "Cliente cristofer")
 
 
 def test_el_texto_sale_de_la_tabla_mensajes(api, conn):  # noqa: F811
@@ -853,12 +854,6 @@ def test_el_envio_lleva_el_correo_de_soporte_al_final_y_para_el_reply_to(api, co
     assert r["texto"].endswith("Que lo disfrutes.\n\n" + PIE_SOPORTE)
 
 
-def test_el_ultimo_lote_lleva_el_pie_de_soporte_despues_del_aviso_de_ultimo_lote(api, conn):  # noqa: F811
-    lote_listo(api, conn, total=8)
-    conn.execute("INSERT INTO mensajes (clave, texto) VALUES ('correo_soporte', 'ayuda@example.com')")
-    texto = envio(api).json()["texto"]
-    assert texto.endswith(repo.mensaje(conn, "ultimo_lote", "Cliente cristofer") + "\n\n" + PIE_SOPORTE)
-    assert texto.count("ayuda@example.com") == 1
 
 
 def test_los_avisos_llevan_el_correo_de_soporte_al_final(api, conn, en_ventana):  # noqa: F811
@@ -1037,7 +1032,7 @@ def test_cambiar_lote_y_nombre(api, conn, con_clave):  # noqa: F811
     r = cambiar(api, cliente="ANA", lote=15, nombre="Ana María")
     assert r.status_code == 200
     assert r.json() == {"codigo": "ana", "nombre": "Ana María", "por_cedula": False, "bienvenida": None,
-                        "cambios": {"lote": {"antes": 10, "despues": 15}, "nombre": {"antes": "Ana Pérez", "despues": "Ana María"}}}
+                        "cambios": {"lote": {"antes": 60, "despues": 15}, "nombre": {"antes": "Ana Pérez", "despues": "Ana María"}}}
 
 
 def test_cambiar_el_correo_por_cedula_trae_la_bienvenida_sin_la_cedula(api, conn, con_clave):  # noqa: F811
@@ -1051,7 +1046,7 @@ def test_cambiar_el_correo_por_cedula_trae_la_bienvenida_sin_la_cedula(api, conn
 
 def test_cambiar_sin_cambios_reales_devuelve_cambios_vacios(api, conn, con_clave):  # noqa: F811
     registrar(api)
-    j = cambiar(api, cliente="ana", lote=10).json()
+    j = cambiar(api, cliente="ana", lote=60).json()
     assert j["cambios"] == {} and j["bienvenida"] is None
 
 

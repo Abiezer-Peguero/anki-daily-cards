@@ -96,7 +96,7 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
 
         mensaje = f"📥 Petición {p.pedido_id} de {_quien(p)}, mazo {_mazo(deck)}. Transcribiendo…"
         if delante:
-            mensaje += " Tiene contenido por delante: te mando el .txt cuando le toque."
+            mensaje += " Todavía no le toca: te mando el .txt cuando haga falta."
         if p.periodo_vencido:
             mensaje += "\n⚠️ Ese cliente tiene el período vencido."
         return {"pedido_id": p.pedido_id, "codigo": p.codigo, "nombre": p.nombre, "deck": deck, "job_id": nuevo,
@@ -104,10 +104,17 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
 
     @router.get("/turno")
     def en_turno(request: Request) -> dict[str, Any]:
-        """Solo lectura. Las que se estan descargando o transcribiendo no salen todavia."""
+        """Solo lectura. Salen las que les toca (ya transcritas) y las fallidas; las demas esperan."""
         with _base_o_503(), connect() as conn:
             pedidos = repo.pedidos_en_turno(conn)
+            en_cola = repo.pedidos_en_cola(conn)
         store: JobStore = request.app.state.store
+        # una descarga fallida se informa aunque todavia no le toque: el operador tiene que reenviar o descartar
+        turno = {p.pedido_id for p in pedidos}
+        for p in en_cola:
+            job = store.get(p.trabajo)
+            if p.pedido_id not in turno and (job is None or job.status == FAILED):
+                pedidos.append(p)
         salida = []
         for p in pedidos:
             job = store.get(p.trabajo) if p.trabajo else None

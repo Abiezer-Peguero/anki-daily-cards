@@ -54,7 +54,7 @@ def crear(email: str = EMAIL, codigo: str = CODIGO, dias: int = 7, vacio: bool =
             clave_hmac=_clave(), oraciones_por_lote=10, prueba_hasta=hoy + timedelta(days=dias),
         )
         if vacio:
-            print(f"Creado el cliente '{codigo}' (id {cliente_id}) sin oraciones en cola, lotes de 10, "
+            print(f"Creado el cliente '{codigo}' (id {cliente_id}) sin oraciones en cola, envíos semanales de 10, "
                   f"prueba hasta {hoy + timedelta(days=dias)}.")
             return 0
         contenido_id = repo.crear_contenido(
@@ -63,7 +63,7 @@ def crear(email: str = EMAIL, codigo: str = CODIGO, dias: int = 7, vacio: bool =
         pares = [(f"This is test sentence number {i}.", f"Esta es la oracion de prueba numero {i}.")
                  for i in range(1, N_ORACIONES + 1)]
         repo.cargar_oraciones(conn, contenido_id, pares)
-        print(f"Creado el cliente '{codigo}' (id {cliente_id}) con {N_ORACIONES} oraciones, lotes de 10, "
+        print(f"Creado el cliente '{codigo}' (id {cliente_id}) con {N_ORACIONES} oraciones, envíos semanales de 10, "
               f"prueba hasta {hoy + timedelta(days=dias)}.")
     return 0
 

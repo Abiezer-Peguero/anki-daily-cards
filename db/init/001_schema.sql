@@ -25,7 +25,7 @@ CREATE TABLE clientes (
     cedula_hmac         text    NOT NULL UNIQUE CHECK (cedula_hmac ~ '^[0-9a-f]{64}$'),  -- HMAC-SHA256 en hex, nunca la cedula (C3)
     plan_id             integer NOT NULL REFERENCES planes (id),
     estado              text    NOT NULL DEFAULT 'activo' CHECK (estado IN ('activo', 'inactivo', 'cancelado', 'bloqueado')),
-    oraciones_por_lote  integer NOT NULL DEFAULT 10 CHECK (oraciones_por_lote > 0),
+    oraciones_por_lote  integer NOT NULL DEFAULT 60 CHECK (oraciones_por_lote > 0),  -- oraciones de cada envio semanal (DF3-75)
     prueba_hasta        date,                                              -- fin de la prueba gratis; NULL = sin prueba
     registrado_en       timestamptz NOT NULL DEFAULT now()
 );
@@ -70,8 +70,8 @@ CREATE TABLE oraciones (
     UNIQUE (contenido_id, posicion)
 );
 
--- 6. entregas (DF3-8, DF3-10): cada lote que se genera para un cliente es un rango de oraciones de UN contenido.
---    Los lotes no se cortan de antemano: se calculan al generar, con oraciones_por_lote del cliente.
+-- 6. entregas (DF3-8, DF3-75): un envio (`numero_lote`) es una o varias filas, cada una un rango de oraciones de UN contenido,
+--    todas del mismo mazo. No se cortan de antemano: se calculan al generar, con oraciones_por_lote del cliente.
 CREATE TABLE entregas (
     id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     cliente_id        integer NOT NULL REFERENCES clientes (id),
@@ -94,7 +94,7 @@ CREATE TABLE entregas (
         WHERE (estado <> 'descartado')
 );
 -- el numero de lote es unico por cliente, y se puede reutilizar si el lote se descarta y se regenera
-CREATE UNIQUE INDEX entregas_numero_lote_uq ON entregas (cliente_id, numero_lote) WHERE estado <> 'descartado';
+CREATE UNIQUE INDEX entregas_lote_parte_uq ON entregas (cliente_id, numero_lote, contenido_id) WHERE estado <> 'descartado';
 
 -- 7. mensajes (DF3-11, G3): textos fijos que se editan con SQL, sin tocar codigo. {nombre} se reemplaza al enviar.
 CREATE TABLE mensajes (
@@ -114,6 +114,14 @@ INSERT INTO mensajes (clave, texto) VALUES
      'Necesitamos el audio de tu contenido'),
     ('contenido_audio_cuerpo',
      'Hola {nombre}. El enlace que enviaste no es de un video de YouTube, y por ahora solo podemos procesar videos de YouTube. Descarga el audio y envíanoslo como archivo adjunto en un correo NUEVO a la dirección desde la que te llegó este (no uses «Responder») y escribe en el asunto el nombre del mazo. Si lo que querías enviar era un video de YouTube, manda el enlace del video.'),
+    ('aviso_contenido_asunto',
+     'Falta contenido para tus próximas tarjetas'),
+    ('aviso_contenido_cuerpo',
+     'Hola {nombre}. Para completar tus próximos envíos nos falta contenido:
+
+{detalle}
+
+Envíanos otro enlace en un correo NUEVO a la dirección desde la que te llegan tus tarjetas (no uses «Responder») y escribe en el asunto el nombre del mazo.'),
     ('contenido_en_cola',
      'Hola {nombre}. Recibimos tu contenido y quedó en tu cola: lo recibirás cuando termines de recibir el contenido anterior.'),
     ('correo_asunto',
@@ -195,7 +203,7 @@ CREATE TABLE repartos (
 CREATE TABLE avisos (
     id          integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     cliente_id  integer     NOT NULL REFERENCES clientes (id),
-    tipo        text        NOT NULL CHECK (tipo IN ('prueba', 'pago')),
+    tipo        text        NOT NULL CHECK (tipo IN ('prueba', 'pago', 'contenido')),
     vence_el    date        NOT NULL,
     enviado_en  timestamptz NOT NULL DEFAULT now(),
     UNIQUE (cliente_id, tipo, vence_el)

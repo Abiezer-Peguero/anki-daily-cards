@@ -77,11 +77,11 @@ def test_no_sale_hasta_que_termina_de_transcribir(api, conn):  # noqa: F811
                            "mensaje": f"Petición {r['pedido_id']} de Cliente cristofer (cristofer), mazo Podcast."}]
 
 
-def test_espera_a_que_se_termine_de_entregar_lo_anterior(api, conn):  # noqa: F811
+def test_el_txt_espera_mientras_ya_haya_para_el_proximo_envio(api, conn):  # noqa: F811
     cid = cliente(conn)
-    cargar(api)  # 25 oraciones: lotes de 10 y 15
-    r = pedir(api).json()
-    assert r["en_turno"] is False and "Tiene contenido por delante" in r["mensaje"]
+    cargar(api)  # 25 oraciones: dos envios de 10 y sobran 5
+    r = pedir(api, deck="aula").json()
+    assert r["en_turno"] is False and "Todavía no le toca" in r["mensaje"]
     transcrito(api, r["job_id"])
     assert turno(api) == []
     lote(conn, cid)
@@ -123,9 +123,9 @@ def test_cargar_con_numero_llena_la_peticion_y_conserva_su_turno(api, conn):  # 
     r = cargar(api, pie=f"cargar cristofer {a['pedido_id']}", oraciones=txt(10, mazo="podcast"))
     assert r.status_code == 200
     assert f"Cerré la petición {a['pedido_id']}." in r.json()["mensaje"]
-    assert r.json()["delante_contenidos"] == 0 and r.json()["pedido_id"] == a["pedido_id"]
+    assert r.json()["mazo_antes"] is None and r.json()["pedido_id"] == a["pedido_id"]
     assert "trabajo" not in r.json()
-    assert lote(conn, cid).contenido_id == a["pedido_id"]
+    assert lote(conn, cid).partes == [(a["pedido_id"], 1, 10)]
     assert [p.job_id for p in list_pending(almacen(api).all_jobs())] == []  # su transcripcion quedo usada
 
 
@@ -206,15 +206,6 @@ def test_un_cliente_no_activo_no_puede_pedir(api, conn):  # noqa: F811
     assert contenidos(conn) == []
 
 
-def test_el_aviso_de_ultimo_lote_no_sale_si_hay_una_peticion_esperando(api, conn):  # noqa: F811
-    cid = cliente(conn)
-    cargar(api, oraciones=txt(10))
-    n = pedir(api).json()["pedido_id"]
-    nuevo = repo.siguiente_lote(conn, cid)
-    aviso = repo.mensaje(conn, "ultimo_lote", "Cliente cristofer").split("\n")[0]
-    assert aviso not in repo.preparar_envio(conn, "cristofer", nuevo.numero_lote).texto
-    descartar(api, n)
-    assert aviso in repo.preparar_envio(conn, "cristofer", nuevo.numero_lote).texto
 
 
 def test_cargar_sin_numero_avisa_si_hay_una_peticion_abierta(api, conn):  # noqa: F811
@@ -228,15 +219,3 @@ def test_cargar_sin_numero_avisa_si_hay_una_peticion_abierta(api, conn):  # noqa
     assert f"descartar {a['pedido_id']}" in r.json()["mensaje"] and r.json()["abierta"] == a["pedido_id"]
 
 
-def test_el_aviso_de_ultimo_lote_solo_sale_con_el_ultimo_contenido_propio(api, conn):  # noqa: F811
-    cid = cliente(conn)
-    cargar(api, oraciones=txt(10))
-    cargar(api, oraciones=txt(10, pref="Other"))
-    cargar(api, pie="cargar clase", oraciones=txt(10, pref="Class"))  # el de clase no cuenta
-    aviso = repo.mensaje(conn, "ultimo_lote", "Cliente cristofer").split("\n")[0]
-    con_aviso = []
-    for _ in range(2):
-        nuevo = repo.siguiente_lote(conn, cid)
-        con_aviso.append(aviso in repo.preparar_envio(conn, "cristofer", nuevo.numero_lote).texto)
-        repo.marcar_enviado(conn, "cristofer", nuevo.numero_lote)
-    assert con_aviso == [False, True]

@@ -8,8 +8,8 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 import re
 import unicodedata
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -17,7 +17,7 @@ import psycopg
 from psycopg import errors
 
 from service.cedula import CedulaInvalida, clave_hmac, hmac_cedula
-from service.lotes import siguiente_rango, simular
+from service.lotes import POR_ENVIO, VIERNES, lunes_de, repartir
 from service.periodo import ZONA_NEGOCIO, calcular_vencimiento, esta_cubierto, fecha_larga
 
 CODIGO_DE_CLASE = "clase"
@@ -95,23 +95,22 @@ class PeriodoVencido(Exception):
 
 @dataclass(frozen=True)
 class Lote:
-    """Un lote de oraciones de UN contenido para UN cliente, con lo que el bot necesita para el pie del mensaje."""
+    """Un envio para UN cliente: oraciones de un solo mazo, de uno o varios contenidos, con lo que el bot necesita."""
 
     entrega_id: int
     cliente_id: int
     codigo: str
     nombre: str
-    numero_lote: int  # el numero de `enviar <codigo> <lote>`; sigue contando entre contenidos del mismo cliente
-    contenido_id: int
+    numero_lote: int  # el numero de `enviar <codigo> <lote>`; sigue contando entre envios del mismo cliente
     deck_alias: str
-    desde_pos: int
-    hasta_pos: int
+    partes: list[tuple[int, int, int]]  # (contenido_id, desde, hasta) de cada contenido que aporta
     n_oraciones: int
-    cierra_contenido: bool  # ultimo lote de ese contenido para ese cliente (DF3-11: aviso de ultimo lote)
+    cierra_contenido: bool  # despues de este envio no queda nada de ese mazo
     estado: str  # generado | enviado
-    indice_en_contenido: int  # el 'i' de 'lote i de k'
-    total_lotes_contenido: int  # el 'k' de 'lote i de k'
-    faltan_despues: int  # oraciones de ese contenido que quedan por entregar despues de este lote
+    indice_en_contenido: int  # el 'i' de 'envio i de k' de ese mazo
+    total_lotes_contenido: int  # el 'k': los de ese mazo que ya hay mas los completos que alcanzan
+    faltan_despues: int  # oraciones de ese mazo que quedan por entregar despues de este envio
+    clase: bool = False  # True = contenido de clase (sale aparte de los envios semanales)
     ya_generado: bool = False  # True si ya existia sin enviar y se devuelve el mismo (DF3-27)
     job_id: str | None = None  # trabajo `armar` del .apkg de este lote (DF3-36); None si aun no se encolo
 
@@ -119,7 +118,7 @@ class Lote:
 # ------------------------------------------------------------------ clientes
 def crear_cliente(
     conn: psycopg.Connection[Any], *, codigo: str, nombre: str, email: str, cedula: str, plan: str,
-    clave_hmac: bytes, oraciones_por_lote: int = 10, prueba_hasta: date | None = None,
+    clave_hmac: bytes, oraciones_por_lote: int = 60, prueba_hasta: date | None = None,
 ) -> int:
     """Registra un cliente y devuelve su id. El codigo y el email se guardan en minusculas.
 
@@ -183,14 +182,13 @@ def vence_el(conn: psycopg.Connection[Any], cliente_id: int) -> date | None:
 MOTIVO_INACTIVO = "cliente_inactivo"
 MOTIVO_VENCIDO = "periodo_vencido"
 MOTIVO_SIN_CONTENIDO = "sin_contenido"
-MOTIVO_YA_TIENE_HOY = "ya_tiene_el_de_hoy"  # solo con `un_lote_por_dia` (DF3-37)
+MOTIVO_FALTAN = "faltan_oraciones"  # tiene contenido, pero ningun mazo llega a un envio completo (DF3-75)
+MOTIVO_YA_TIENE_SEMANA = "ya_tiene_el_de_esta_semana"  # solo en el reparto (DF3-75)
 
 
-def motivo_sin_lote(
-    conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None, un_lote_por_dia: bool = False
-) -> str:
-    """Por que `siguiente_lote` no dio nada (DF3-35): cliente_inactivo, periodo_vencido, ya_tiene_el_de_hoy o
-    sin_contenido, en ese orden. `ya_tiene_el_de_hoy` solo sale con `un_lote_por_dia` (DF3-37).
+def motivo_sin_lote(conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None, reparto: bool = False) -> str:
+    """Por que `siguiente_lote` no dio el envio semanal (DF3-35): cliente_inactivo, periodo_vencido,
+    ya_tiene_el_de_esta_semana (solo con `reparto`), faltan_oraciones o sin_contenido, en ese orden.
 
     Se llama justo despues de `siguiente_lote` devolver None, con la misma conexion y los mismos argumentos.
     """
@@ -202,9 +200,9 @@ def motivo_sin_lote(
     dia = hoy or _hoy(conn)
     if not esta_cubierto(_vence_el(conn, cliente_id), dia):
         return MOTIVO_VENCIDO
-    if un_lote_por_dia and _tiene_lote_de_hoy(conn, cliente_id, dia):
-        return MOTIVO_YA_TIENE_HOY
-    return MOTIVO_SIN_CONTENIDO
+    if reparto and _tiene_envio_de_la_semana(conn, cliente_id, dia):
+        return MOTIVO_YA_TIENE_SEMANA
+    return MOTIVO_FALTAN if any(m.disponibles for m in _mazos(conn, cliente_id)) else MOTIVO_SIN_CONTENIDO
 
 
 def hoy(conn: psycopg.Connection[Any]) -> date:
@@ -284,7 +282,7 @@ def _cola(conn: psycopg.Connection[Any], cliente_id: int, registrado_en: datetim
     clase recibidos desde que se registro (DF3-20, DF3-31)."""
     return conn.execute(
         """
-        SELECT c.id, c.recibido_en,
+        SELECT c.id, c.recibido_en, c.deck_alias, c.cliente_id, (c.recibido_en AT TIME ZONE %(zona)s)::date AS dia,
                (SELECT max(o.posicion) FROM oraciones o WHERE o.contenido_id = c.id) AS total,
                coalesce((SELECT max(e.hasta_pos) FROM entregas e
                           WHERE e.cliente_id = %(cli)s AND e.contenido_id = c.id AND e.estado <> 'descartado'), 0)
@@ -294,7 +292,7 @@ def _cola(conn: psycopg.Connection[Any], cliente_id: int, registrado_en: datetim
            AND (c.cliente_id = %(cli)s OR (c.cliente_id IS NULL AND c.recibido_en >= %(reg)s))
          ORDER BY c.recibido_en, c.id
         """,
-        {"cli": cliente_id, "reg": registrado_en},
+        {"cli": cliente_id, "reg": registrado_en, "zona": ZONA_NEGOCIO},
     ).fetchall()
 
 
@@ -307,10 +305,9 @@ class Carga:
     codigo: str | None
     nombre: str | None
     oraciones: int
-    lotes: int
+    del_mazo: int  # oraciones de ese mazo por enviar, contando estas
     por_lote: int
-    delante_contenidos: int
-    delante_oraciones: int
+    mazo_antes: str | None  # el mazo que se esta enviando y va delante de este, si es otro
     aviso: str | None  # por que hoy no recibiria lotes: cliente_<estado> o periodo_vencido
     pedido_id: int | None = None  # la peticion por enlace que cerro esta carga (DF3-69)
     trabajo: str | None = None  # el job_id de la descarga de esa peticion
@@ -361,15 +358,10 @@ def cargar_contenido(
     if repetido is not None:
         raise ContenidoRepetido(cli["codigo"] if cli else None, cli["nombre"] if cli else None)
 
-    delante: list[int] = []
-    lotes = por_lote = 0
-    aviso = None
+    del_mazo = por_lote = 0
+    mazo_antes = aviso = None
     if cli is not None:
-        delante = [c["total"] - c["entregadas"] for c in _cola(conn, cli["id"], cli["registrado_en"])
-                   if c["total"] and c["entregadas"] < c["total"]
-                   and (peticion is None or (c["recibido_en"], c["id"]) < (peticion["recibido_en"], peticion["id"]))]
         por_lote = cli["oraciones_por_lote"]
-        lotes = len(simular(len(pares), 0, por_lote))
         if cli["estado"] != "activo":
             aviso = f"cliente_{cli['estado']}"
         elif not esta_cubierto(_vence_el(conn, cli["id"]), _hoy(conn)):
@@ -383,6 +375,11 @@ def cargar_contenido(
         contenido_id = peticion["id"]
         conn.execute("UPDATE contenidos SET deck_alias = %s WHERE id = %s", (deck_alias, contenido_id))
     n = cargar_oraciones(conn, contenido_id, pares)
+    if cli is not None:
+        mazos = _mazos(conn, cli["id"])
+        del_mazo = next(m.disponibles for m in mazos if m.deck_alias == deck_alias)
+        primero = next((m for m in mazos if m.disponibles >= por_lote or m.pedidos), None)
+        mazo_antes = primero.deck_alias if primero is not None and primero.deck_alias != deck_alias else None
     abierta = None
     if cli is not None and peticion is None:
         fila = conn.execute(
@@ -392,8 +389,7 @@ def cargar_contenido(
 
     return Carga(
         contenido_id=contenido_id, codigo=cli["codigo"] if cli else None, nombre=cli["nombre"] if cli else None,
-        oraciones=n, lotes=lotes, por_lote=por_lote, delante_contenidos=len(delante),
-        delante_oraciones=sum(delante), aviso=aviso,
+        oraciones=n, del_mazo=del_mazo, por_lote=por_lote, mazo_antes=mazo_antes, aviso=aviso,
         pedido_id=peticion["id"] if peticion else None, trabajo=peticion["trabajo"] if peticion else None,
         abierta=abierta,
     )
@@ -469,27 +465,87 @@ def guardar_trabajo_pedido(conn: psycopg.Connection[Any], pedido_id: int, job_id
     conn.execute("UPDATE contenidos SET trabajo = %s WHERE id = %s", (job_id, pedido_id))
 
 
-# Lo que un cliente tiene ANTES de la peticion `c`: contenido propio sin terminar de entregar, otra peticion ya entregada al
-# operador, o una peticion mas antigua. El contenido de clase no la frena (DF3-67).
-_DELANTE = (
-    "EXISTS (SELECT 1 FROM contenidos p WHERE p.cliente_id = c.cliente_id AND p.id <> c.id "
-    "AND (p.estado IN ('listo', 'procesando') OR (p.estado = 'en_cola' AND (p.recibido_en, p.id) < (c.recibido_en, c.id))))"
-)
+# ------------------------------------------------------------------ turno de los mazos (DF3-76)
+@dataclass
+class _Mazo:
+    """Lo que un cliente tiene de UN mazo suyo: contenidos con oraciones por enviar y enlaces sin oraciones todavia."""
+
+    deck_alias: str
+    primero: tuple[datetime, int]  # (recibido_en, id) de lo mas antiguo que le queda
+    pendientes: list[tuple[int, int, int]] = field(default_factory=list)  # (contenido, entregadas, total)
+    pedidos: list[dict[str, Any]] = field(default_factory=list)  # peticiones por enlace abiertas, en orden
+
+    @property
+    def disponibles(self) -> int:
+        return sum(total - entregadas for _, entregadas, total in self.pendientes)
+
+
+def _mazo_en_curso(conn: psycopg.Connection[Any], cliente_id: int) -> str | None:
+    """El mazo del ultimo envio propio del cliente."""
+    fila = conn.execute(
+        "SELECT c.deck_alias FROM entregas e JOIN contenidos c ON c.id = e.contenido_id "
+        "WHERE e.cliente_id = %s AND c.cliente_id = e.cliente_id AND e.estado <> 'descartado' "
+        "ORDER BY e.numero_lote DESC LIMIT 1", (cliente_id,)).fetchone()
+    return fila["deck_alias"] if fila else None
+
+
+def _mazos(conn: psycopg.Connection[Any], cliente_id: int) -> list[_Mazo]:
+    """Los mazos propios del cliente con algo por enviar o por procesar, en el orden en que les toca: primero el que se
+    viene enviando (mientras pueda seguir) y los demas por orden de llegada."""
+    mazos: dict[str, _Mazo] = {}
+
+    def de(alias: str, llegada: tuple[datetime, int]) -> _Mazo:
+        m = mazos.setdefault(alias, _Mazo(alias, llegada))
+        m.primero = min(m.primero, llegada)
+        return m
+
+    for c in _cola(conn, cliente_id, datetime.max.replace(tzinfo=timezone.utc)):  # sin contenido de clase
+        if c["total"] and c["entregadas"] < c["total"]:
+            de(c["deck_alias"], (c["recibido_en"], c["id"])).pendientes.append((c["id"], c["entregadas"], c["total"]))
+    for p in conn.execute(
+        "SELECT id, deck_alias, estado, trabajo, recibido_en FROM contenidos WHERE cliente_id = %s AND origen = 'enlace' "
+        "AND estado IN ('en_cola', 'procesando') ORDER BY recibido_en, id", (cliente_id,)):
+        de(p["deck_alias"], (p["recibido_en"], p["id"])).pedidos.append(p)
+    actual = _mazo_en_curso(conn, cliente_id)
+    return sorted(mazos.values(), key=lambda m: (m.deck_alias != actual, m.primero))
+
+
+def _pedido_en_turno(conn: psycopg.Connection[Any], cliente_id: int, por_envio: int) -> dict[str, Any] | None:
+    """La peticion cuyo .txt toca mandar ahora, o None. Sale de uno en uno: nada mientras haya otra esperando sus
+    oraciones; y solo del mazo en turno cuando a ese mazo le falta para un envio completo (DF3-75, DF3-76)."""
+    mazos = _mazos(conn, cliente_id)
+    if any(p["estado"] == "procesando" for m in mazos for p in m.pedidos):
+        return None
+    for m in mazos:
+        if m.disponibles >= por_envio:
+            return None  # ya hay para el proximo envio: los demas .txt esperan
+        if m.pedidos:
+            return m.pedidos[0]
+    return None
 
 
 def pedido_tiene_delante(conn: psycopg.Connection[Any], pedido_id: int) -> bool:
-    fila = conn.execute(f"SELECT {_DELANTE} AS delante FROM contenidos c WHERE c.id = %s", (pedido_id,)).fetchone()
-    return bool(fila and fila["delante"])
+    return all(p.pedido_id != pedido_id for p in pedidos_en_turno(conn))
 
 
 def pedidos_en_turno(conn: psycopg.Connection[Any]) -> list[Pedido]:
-    """Peticiones a las que les toca: aun no entregadas al operador y sin nada del cliente por delante."""
+    """Peticiones a las que les toca: aun no entregadas al operador (una por cliente como mucho)."""
     filas = conn.execute(
-        "SELECT c.id, c.deck_alias, c.trabajo, cl.codigo, cl.nombre FROM contenidos c "
-        "JOIN clientes cl ON cl.id = c.cliente_id "
-        f"WHERE c.origen = 'enlace' AND c.estado = 'en_cola' AND c.trabajo IS NOT NULL AND NOT {_DELANTE} "
-        "ORDER BY c.recibido_en, c.id"
-    ).fetchall()
+        "SELECT DISTINCT cl.id, cl.codigo, cl.nombre, cl.oraciones_por_lote FROM clientes cl JOIN contenidos c "
+        "ON c.cliente_id = cl.id WHERE c.origen = 'enlace' AND c.estado = 'en_cola'").fetchall()
+    salida = []
+    for cli in filas:
+        p = _pedido_en_turno(conn, cli["id"], cli["oraciones_por_lote"])
+        if p is not None and p["trabajo"] is not None:
+            salida.append((p["recibido_en"], p["id"], Pedido(p["id"], cli["codigo"], cli["nombre"], p["deck_alias"], p["trabajo"])))
+    return [s[2] for s in sorted(salida, key=lambda s: s[:2])]
+
+
+def pedidos_en_cola(conn: psycopg.Connection[Any]) -> list[Pedido]:
+    """Todas las peticiones con descarga que aun no se entregan al operador, les toque o no."""
+    filas = conn.execute(
+        "SELECT c.id, c.deck_alias, c.trabajo, cl.codigo, cl.nombre FROM contenidos c JOIN clientes cl ON cl.id = c.cliente_id "
+        "WHERE c.origen = 'enlace' AND c.estado = 'en_cola' AND c.trabajo IS NOT NULL ORDER BY c.recibido_en, c.id").fetchall()
     return [Pedido(f["id"], f["codigo"], f["nombre"], f["deck_alias"], f["trabajo"]) for f in filas]
 
 
@@ -516,7 +572,7 @@ def descartar_pedido(conn: psycopg.Connection[Any], pedido_id: int) -> Pedido:
 
 def _queda_contenido_propio(conn: psycopg.Connection[Any], cliente_id: int, contenido_id: int) -> bool:
     """Si al cliente le queda contenido SUYO aparte de `contenido_id` (cargado sin terminar de entregar, o un enlace
-    esperando): entonces no es el ultimo y no se le pide otro (aviso de ultimo lote, DF3-11, DF3-70). El de clase no cuenta."""
+    esperando). El de clase no cuenta. Lo usa el acuse de recibo para decir que quedo en cola."""
     return conn.execute(
         "SELECT 1 FROM contenidos WHERE cliente_id = %s AND id <> %s AND estado IN ('en_cola', 'procesando', 'listo') LIMIT 1",
         (cliente_id, contenido_id)).fetchone() is not None
@@ -524,18 +580,16 @@ def _queda_contenido_propio(conn: psycopg.Connection[Any], cliente_id: int, cont
 
 # ------------------------------------------------------------------ lotes
 def siguiente_lote(
-    conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None, un_lote_por_dia: bool = False
+    conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None, reparto: bool = False, clase: bool = False
 ) -> Lote | None:
-    """Genera el siguiente lote del cliente (estado 'generado') o devuelve None si no toca ninguno.
+    """Genera el siguiente envio del cliente (estado 'generado') o devuelve None si no toca ninguno.
 
-    - Cliente que no esta 'activo': None (DF3-28).
-    - Periodo de pago vencido (o sin cobertura): None, tambien si ya tenia un lote generado sin enviar (DF3-34).
-      `hoy` es el dia con que se compara (por defecto, el de hoy en la hora del negocio); la cola se conserva y sigue al pagar.
-    - Si ya tiene un lote generado y sin enviar, devuelve ese mismo, no uno nuevo (DF3-27).
-    - `un_lote_por_dia` (DF3-37, el reparto diario): si el cliente ya tuvo un lote generado hoy (en la hora del
-      negocio) y ese lote ya se envio, no genera otro: None. Sin ese argumento no hay limite diario.
-    - Contenido activo (DF3-31): el primero, por orden de llegada, que aun tiene oraciones sin entregar; vale su
-      contenido propio 'listo' y el contenido de clase 'listo' recibido desde que el cliente se registro (DF3-20).
+    - Cliente que no esta 'activo': None (DF3-28). Periodo de pago vencido: None, tambien con un envio sin mandar (DF3-34).
+    - Si ya tiene un envio de ese tipo generado y sin enviar, devuelve ese mismo (DF3-27).
+    - Sin `clase` es el envio semanal: `oraciones_por_lote` oraciones EXACTAS de un solo mazo suyo (DF3-75, DF3-76). Con
+      `reparto`, como mucho uno por semana (lunes a domingo): sale el primer dia de la semana en que alcance.
+    - Con `clase`, el contenido de clase recibido desde su registro y aun sin entregar (hasta 300 oraciones de un mazo);
+      con `reparto`, solo el cargado antes de hoy (sale al dia siguiente de cargarlo).
     """
     cli = conn.execute(
         "SELECT id, estado, oraciones_por_lote, registrado_en FROM clientes WHERE id = %s FOR UPDATE", (cliente_id,)
@@ -546,30 +600,72 @@ def siguiente_lote(
     if cli["estado"] != "activo" or not esta_cubierto(_vence_el(conn, cliente_id), dia):
         return None
     pendiente = conn.execute(
-        "SELECT id FROM entregas WHERE cliente_id = %s AND estado = 'generado' ORDER BY numero_lote LIMIT 1",
-        (cliente_id,),
+        "SELECT e.id FROM entregas e JOIN contenidos c ON c.id = e.contenido_id WHERE e.cliente_id = %s "
+        "AND e.estado = 'generado' AND (c.cliente_id IS NULL) = %s ORDER BY e.numero_lote, e.id LIMIT 1",
+        (cliente_id, clase),
     ).fetchone()
     if pendiente is not None:
         return _cargar_lote(conn, pendiente["id"], ya_generado=True)
-    if un_lote_por_dia and _tiene_lote_de_hoy(conn, cliente_id, dia):
-        return None
 
-    candidatos = _cola(conn, cliente_id, cli["registrado_en"])
-    activo = next((c for c in candidatos if c["total"] and c["entregadas"] < c["total"]), None)
-    if activo is None:
+    if clase:
+        partes = _partes_de_clase(conn, cliente_id, cli["registrado_en"], dia if reparto else None)
+    else:
+        if reparto and _tiene_envio_de_la_semana(conn, cliente_id, dia):
+            return None
+        partes = _partes_semanales(conn, cliente_id, cli["oraciones_por_lote"])
+    if not partes:
         return None
-
-    desde, hasta = siguiente_rango(activo["total"], activo["entregadas"], cli["oraciones_por_lote"])
     numero = conn.execute(
         "SELECT coalesce(max(numero_lote), 0) + 1 AS n FROM entregas WHERE cliente_id = %s AND estado <> 'descartado'",
         (cliente_id,),
     ).fetchone()["n"]
-    nuevo = conn.execute(
-        "INSERT INTO entregas (cliente_id, numero_lote, contenido_id, desde_pos, hasta_pos, cierra_contenido) "
-        "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
-        (cliente_id, numero, activo["id"], desde, hasta, hasta == activo["total"]),
-    ).fetchone()
-    return _cargar_lote(conn, nuevo["id"], ya_generado=False)
+    ids = []
+    for contenido_id, desde, hasta in partes:
+        ids.append(conn.execute(
+            "INSERT INTO entregas (cliente_id, numero_lote, contenido_id, desde_pos, hasta_pos, cierra_contenido, generado_en) "
+            "VALUES (%s, %s, %s, %s, %s, (SELECT max(posicion) FROM oraciones WHERE contenido_id = %s) = %s, "
+            "now() + (%s::date - (now() AT TIME ZONE %s)::date) * interval '1 day') RETURNING id",
+            (cliente_id, numero, contenido_id, desde, hasta, contenido_id, hasta, dia, ZONA_NEGOCIO),
+        ).fetchone()["id"])
+    return _cargar_lote(conn, ids[0], ya_generado=False)
+
+
+def _partes_semanales(conn: psycopg.Connection[Any], cliente_id: int, por_envio: int) -> list[tuple[int, int, int]]:
+    """Las partes del envio semanal: del primer mazo que alcanza. Un mazo anterior con enlaces por procesar se espera."""
+    for m in _mazos(conn, cliente_id):
+        partes = repartir(m.pendientes, por_envio)
+        if partes:
+            return partes
+        if m.pedidos:
+            return []
+    return []
+
+
+MAX_ORACIONES_DE_CLASE = 300  # el tope de lineas de un .apkg
+
+
+def _partes_de_clase(
+    conn: psycopg.Connection[Any], cliente_id: int, registrado_en: datetime, antes_de: date | None
+) -> list[tuple[int, int, int]]:
+    pendientes = [c for c in _cola(conn, cliente_id, registrado_en)
+                  if c["cliente_id"] is None and c["total"] and c["entregadas"] < c["total"]
+                  and (antes_de is None or c["dia"] < antes_de)]
+    if not pendientes:
+        return []
+    mazo = [(c["id"], c["entregadas"], c["total"]) for c in pendientes if c["deck_alias"] == pendientes[0]["deck_alias"]]
+    total = min(MAX_ORACIONES_DE_CLASE, sum(t - e for _, e, t in mazo))
+    return repartir(mazo, total)
+
+
+def _tiene_envio_de_la_semana(conn: psycopg.Connection[Any], cliente_id: int, dia: date) -> bool:
+    """True si el cliente tiene un envio propio esperando salir, o uno que salio (o se genero) en la semana de `dia`."""
+    lunes = lunes_de(dia)
+    return conn.execute(
+        "SELECT 1 FROM entregas e JOIN contenidos c ON c.id = e.contenido_id WHERE e.cliente_id = %s "
+        "AND c.cliente_id = e.cliente_id AND e.estado <> 'descartado' AND (e.estado = 'generado' OR "
+        "(coalesce(e.enviado_en, e.generado_en) AT TIME ZONE %s)::date BETWEEN %s AND %s) LIMIT 1",
+        (cliente_id, ZONA_NEGOCIO, lunes, lunes + timedelta(days=6)),
+    ).fetchone() is not None
 
 
 def _entrega_a_enviar(
@@ -583,7 +679,7 @@ def _entrega_a_enviar(
     if cli is None:
         raise ClienteNoExiste("No existe ese cliente.")
     entrega = conn.execute(
-        "SELECT id, estado FROM entregas WHERE cliente_id = %s AND numero_lote = %s AND estado <> 'descartado'",
+        "SELECT id, estado FROM entregas WHERE cliente_id = %s AND numero_lote = %s AND estado <> 'descartado' ORDER BY id LIMIT 1",
         (cli["id"], numero_lote),
     ).fetchone()
     if entrega is None:
@@ -599,18 +695,21 @@ def _entrega_a_enviar(
 def marcar_enviado(conn: psycopg.Connection[Any], codigo: str, numero_lote: int, hoy: date | None = None) -> Lote:
     """Lo que hace `enviar <codigo> <lote>` una vez mandado el .apkg: deja el lote 'enviado' (DF3-8).
 
-    Si el lote cierra un contenido propio del cliente, el contenido queda 'completado'.
+    Cada contenido propio que el envio termina queda 'completado'.
     Lanza ClienteNoExiste, LoteNoExiste, LoteYaEnviado o, con el periodo de pago vencido, PeriodoVencido (DF3-34),
     sin cambiar nada. El lote ya generado queda esperando y se envia cuando el cliente pague.
     """
-    _, entrega_id = _entrega_a_enviar(conn, codigo, numero_lote, hoy, bloquear=True)
-    conn.execute("UPDATE entregas SET estado = 'enviado', enviado_en = now() WHERE id = %s", (entrega_id,))
-    lote = _cargar_lote(conn, entrega_id, ya_generado=False)
-    if lote.cierra_contenido:
-        conn.execute(
-            "UPDATE contenidos SET estado = 'completado' WHERE id = %s AND cliente_id IS NOT NULL", (lote.contenido_id,)
-        )
-    return lote
+    cliente_id, entrega_id = _entrega_a_enviar(conn, codigo, numero_lote, hoy, bloquear=True)
+    terminados = conn.execute(
+        "UPDATE entregas SET estado = 'enviado', enviado_en = now() + (%s::date - (now() AT TIME ZONE %s)::date) * interval '1 day' "
+        "WHERE cliente_id = %s AND numero_lote = %s AND estado <> 'descartado' RETURNING contenido_id, cierra_contenido",
+        (hoy or _hoy(conn), ZONA_NEGOCIO, cliente_id, numero_lote),
+    ).fetchall()
+    for fila in terminados:
+        if fila["cierra_contenido"]:
+            conn.execute("UPDATE contenidos SET estado = 'completado' WHERE id = %s AND cliente_id IS NOT NULL",
+                         (fila["contenido_id"],))
+    return _cargar_lote(conn, entrega_id, ya_generado=False)
 
 
 @dataclass(frozen=True)
@@ -625,46 +724,49 @@ class Envio:
 
 
 def preparar_envio(conn: psycopg.Connection[Any], codigo: str, numero_lote: int, hoy: date | None = None) -> Envio:
-    """Datos del correo de un lote, SIN cambiar nada (solo lectura). Mismas reglas que `marcar_enviado`: lanza
+    """Datos del correo de un envio, SIN cambiar nada (solo lectura). Mismas reglas que `marcar_enviado`: lanza
     ClienteNoExiste, LoteNoExiste, LoteYaEnviado o PeriodoVencido. El texto sale de `mensajes` (`correo_asunto` y
-    `correo_cuerpo`); si el lote cierra el contenido, se le agrega `ultimo_lote` como otro parrafo."""
+    `correo_cuerpo`). Ya no hay aviso de ultimo lote: lo reemplaza el aviso del viernes (DF3-75)."""
     cliente_id, entrega_id = _entrega_a_enviar(conn, codigo, numero_lote, hoy, bloquear=False)
     lote = _cargar_lote(conn, entrega_id, ya_generado=False)
     email = conn.execute("SELECT email FROM clientes WHERE id = %s", (cliente_id,)).fetchone()["email"]
     texto = mensaje(conn, "correo_cuerpo", lote.nombre)
-    if lote.cierra_contenido and not _queda_contenido_propio(conn, cliente_id, lote.contenido_id):
-        texto += "\n\n" + mensaje(conn, "ultimo_lote", lote.nombre)
     soporte = correo_soporte(conn)
     return Envio(lote, email, mensaje(conn, "correo_asunto", lote.nombre), con_pie_de_soporte(conn, texto, soporte), soporte)
 
 
 def armar_txt(conn: psycopg.Connection[Any], entrega_id: int) -> str:
-    """El .txt del lote en el formato de siempre: '@deck: <alias>' y una linea 'ingles | espanol' por oracion."""
-    e = conn.execute(
-        "SELECT e.contenido_id, e.desde_pos, e.hasta_pos, c.deck_alias "
-        "FROM entregas e JOIN contenidos c ON c.id = e.contenido_id WHERE e.id = %s",
+    """El .txt del envio en el formato de siempre: '@deck: <alias>' y una linea 'ingles | espanol' por oracion."""
+    partes = conn.execute(
+        "SELECT p.contenido_id, p.desde_pos, p.hasta_pos, c.deck_alias FROM entregas e "
+        "JOIN entregas p ON p.cliente_id = e.cliente_id AND p.numero_lote = e.numero_lote AND p.estado <> 'descartado' "
+        "JOIN contenidos c ON c.id = p.contenido_id WHERE e.id = %s ORDER BY p.id",
         (entrega_id,),
-    ).fetchone()
-    if e is None:
-        raise LoteNoExiste("No existe esa entrega.")
-    filas = conn.execute(
-        "SELECT ingles, espanol FROM oraciones WHERE contenido_id = %s AND posicion BETWEEN %s AND %s "
-        "ORDER BY posicion",
-        (e["contenido_id"], e["desde_pos"], e["hasta_pos"]),
     ).fetchall()
-    if len(filas) != e["hasta_pos"] - e["desde_pos"] + 1:
-        raise RuntimeError("El lote no tiene todas sus oraciones en la base.")
-    return f"@deck: {e['deck_alias']}\n" + "".join(f"{f['ingles']} | {f['espanol']}\n" for f in filas)
+    if not partes:
+        raise LoteNoExiste("No existe esa entrega.")
+    lineas = []
+    for e in partes:
+        filas = conn.execute(
+            "SELECT ingles, espanol FROM oraciones WHERE contenido_id = %s AND posicion BETWEEN %s AND %s ORDER BY posicion",
+            (e["contenido_id"], e["desde_pos"], e["hasta_pos"]),
+        ).fetchall()
+        if len(filas) != e["hasta_pos"] - e["desde_pos"] + 1:
+            raise RuntimeError("El lote no tiene todas sus oraciones en la base.")
+        lineas += [f"{f['ingles']} | {f['espanol']}\n" for f in filas]
+    return f"@deck: {partes[0]['deck_alias']}\n" + "".join(lineas)
 
 
 def guardar_job(conn: psycopg.Connection[Any], entrega_id: int, job_id: str) -> None:
     """Deja anotado que el .apkg de ese lote lo hace el trabajo `job_id` (DF3-36). Reemplaza al anterior, si habia."""
-    cambiadas = conn.execute("UPDATE entregas SET job_id = %s WHERE id = %s", (job_id, entrega_id)).rowcount
-    if cambiadas != 1:
+    cambiadas = conn.execute(
+        "UPDATE entregas SET job_id = %s WHERE (cliente_id, numero_lote) = "
+        "(SELECT cliente_id, numero_lote FROM entregas WHERE id = %s) AND estado <> 'descartado'", (job_id, entrega_id)).rowcount
+    if cambiadas < 1:
         raise LoteNoExiste("No existe esa entrega.")
 
 
-_MARCADOR = re.compile(r"\{(nombre|fecha|datos_de_pago)\}")
+_MARCADOR = re.compile(r"\{(nombre|fecha|detalle|datos_de_pago)\}")
 
 
 def _texto_fijo(conn: psycopg.Connection[Any], clave: str) -> str:
@@ -967,7 +1069,7 @@ def bienvenida_de(conn: psycopg.Connection[Any], codigo: str) -> Bienvenida:
 
 
 def registrar_cliente(
-    conn: psycopg.Connection[Any], *, cedula: str, email: str, nombre: str, lote: int = 10, codigo: str | None = None,
+    conn: psycopg.Connection[Any], *, cedula: str, email: str, nombre: str, lote: int = POR_ENVIO, codigo: str | None = None,
     hoy: date | None = None, con_prueba: bool = True,
 ) -> ClienteRegistrado:
     """Registra a una persona NUEVA con el plan unico y 14 dias de prueba gratis (DF3-56) y arma su correo de bienvenida.
@@ -1081,15 +1183,6 @@ def _bloquear_cliente(conn: psycopg.Connection[Any], cliente_id: int) -> None:
         raise ClienteNoExiste("No existe ese cliente.")
 
 
-def _tiene_lote_de_hoy(conn: psycopg.Connection[Any], cliente_id: int, dia: date) -> bool:
-    """True si el cliente tiene un lote (no descartado) generado en ese dia, en la hora del negocio."""
-    return conn.execute(
-        "SELECT 1 FROM entregas WHERE cliente_id = %s AND estado <> 'descartado' "
-        "AND (generado_en AT TIME ZONE %s)::date = %s LIMIT 1",
-        (cliente_id, ZONA_NEGOCIO, dia),
-    ).fetchone() is not None
-
-
 def _periodo_a_avisar(conn: psycopg.Connection[Any], cliente_id: int, dia: date) -> tuple[Any, date, str] | None:
     """(fila del cliente, vence_el, tipo) si ese cliente esta activo y `dia` cae en la ventana de aviso; si no, None.
     No mira si el aviso ya se registro."""
@@ -1139,30 +1232,96 @@ def _vence_el(conn: psycopg.Connection[Any], cliente_id: int) -> date | None:
 
 
 def _cargar_lote(conn: psycopg.Connection[Any], entrega_id: int, *, ya_generado: bool) -> Lote:
-    e = conn.execute(
+    filas = conn.execute(
         """
-        SELECT e.id, e.cliente_id, cl.codigo, cl.nombre, cl.oraciones_por_lote AS por_lote, e.numero_lote,
-               e.contenido_id, c.deck_alias, e.desde_pos, e.hasta_pos, e.n_oraciones, e.cierra_contenido, e.estado,
-               e.job_id,
-               (SELECT max(o.posicion) FROM oraciones o WHERE o.contenido_id = e.contenido_id) AS total
+        SELECT p.id, p.cliente_id, cl.codigo, cl.nombre, cl.oraciones_por_lote AS por_envio, p.numero_lote,
+               p.contenido_id, c.deck_alias, c.cliente_id IS NULL AS clase, p.desde_pos, p.hasta_pos, p.n_oraciones,
+               p.estado, p.job_id
           FROM entregas e
-          JOIN clientes cl ON cl.id = e.cliente_id
-          JOIN contenidos c ON c.id = e.contenido_id
+          JOIN entregas p ON p.cliente_id = e.cliente_id AND p.numero_lote = e.numero_lote
+                         AND (p.estado <> 'descartado' OR p.id = e.id)
+          JOIN clientes cl ON cl.id = p.cliente_id
+          JOIN contenidos c ON c.id = p.contenido_id
          WHERE e.id = %s
+         ORDER BY p.id
         """,
         (entrega_id,),
-    ).fetchone()
-    p = conn.execute(
-        "SELECT count(*) FILTER (WHERE numero_lote <= %(n)s) AS indice, count(*) AS cuantos, max(hasta_pos) AS hasta "
-        "FROM entregas WHERE cliente_id = %(cli)s AND contenido_id = %(con)s AND estado <> 'descartado'",
-        {"n": e["numero_lote"], "cli": e["cliente_id"], "con": e["contenido_id"]},
-    ).fetchone()
-    faltan = len(simular(e["total"], p["hasta"], e["por_lote"]))
+    ).fetchall()
+    e = filas[0]
+    indice, faltan = 1, 0
+    if not e["clase"]:
+        indice = conn.execute(
+            "SELECT count(DISTINCT x.numero_lote) AS n FROM entregas x JOIN contenidos c ON c.id = x.contenido_id "
+            "WHERE x.cliente_id = %s AND c.cliente_id = x.cliente_id AND c.deck_alias = %s AND x.numero_lote <= %s "
+            "AND x.estado <> 'descartado'", (e["cliente_id"], e["deck_alias"], e["numero_lote"])).fetchone()["n"]
+        faltan = next((m.disponibles for m in _mazos(conn, e["cliente_id"]) if m.deck_alias == e["deck_alias"]), 0)
     return Lote(
         entrega_id=e["id"], cliente_id=e["cliente_id"], codigo=e["codigo"], nombre=e["nombre"],
-        numero_lote=e["numero_lote"], contenido_id=e["contenido_id"], deck_alias=e["deck_alias"],
-        desde_pos=e["desde_pos"], hasta_pos=e["hasta_pos"], n_oraciones=e["n_oraciones"],
-        cierra_contenido=e["cierra_contenido"], estado=e["estado"], indice_en_contenido=p["indice"],
-        total_lotes_contenido=p["cuantos"] + faltan, faltan_despues=e["total"] - e["hasta_pos"],
-        ya_generado=ya_generado, job_id=e["job_id"],
+        numero_lote=e["numero_lote"], deck_alias=e["deck_alias"],
+        partes=[(f["contenido_id"], f["desde_pos"], f["hasta_pos"]) for f in filas],
+        n_oraciones=sum(f["n_oraciones"] for f in filas), cierra_contenido=faltan == 0, estado=e["estado"],
+        indice_en_contenido=indice, total_lotes_contenido=indice + faltan // e["por_envio"], faltan_despues=faltan,
+        clase=e["clase"], ya_generado=ya_generado, job_id=e["job_id"],
     )
+
+
+# ------------------------------------------------------------------ aviso del viernes: falta contenido (DF3-75)
+TIPO_AVISO_CONTENIDO = "contenido"
+
+
+@dataclass(frozen=True)
+class AvisoContenido:
+    codigo: str
+    nombre: str
+    semana: date  # el lunes del envio al que se refiere
+    detalle: list[str]
+    email: str | None  # None: no se le escribe (aun tiene enlaces por procesar); solo se avisa al operador
+    asunto: str | None = None
+    texto: str | None = None
+    soporte: str | None = None
+
+
+def _detalle_de_contenido(mazos: list[_Mazo], por_envio: int, nombres: dict[str, str]) -> list[str]:
+    """Una linea por cada mazo que no llega a un envio completo; o una sola si no le queda nada."""
+    if not mazos:
+        return ["No te queda contenido por enviar."]
+    return [f"{nombres.get(m.deck_alias, m.deck_alias)}: tienes {m.disponibles} de {por_envio} (faltan {por_envio - m.disponibles})"
+            for m in mazos if 0 < m.disponibles < por_envio and not m.pedidos]
+
+
+def avisos_de_contenido(conn: psycopg.Connection[Any], nombres: dict[str, str], hoy: date | None = None) -> list[AvisoContenido]:
+    """Los avisos de contenido que falta, SIN cambiar nada. Tocan viernes y sabado, una vez por semana, a cada cliente activo
+    y con el periodo vigente que tenga algun mazo por debajo de un envio completo, o nada. `nombres`: alias -> nombre del mazo."""
+    dia = hoy or _hoy(conn)
+    if dia.weekday() < VIERNES or dia.weekday() > VIERNES + 1:
+        return []
+    semana = lunes_de(dia) + timedelta(days=7)
+    soporte = correo_soporte(conn)
+    avisos = []
+    for cid in clientes_activos(conn):
+        if not esta_cubierto(_vence_el(conn, cid), dia) or _aviso_registrado(conn, cid, TIPO_AVISO_CONTENIDO, semana):
+            continue
+        cli = conn.execute("SELECT codigo, nombre, email, oraciones_por_lote FROM clientes WHERE id = %s", (cid,)).fetchone()
+        mazos = _mazos(conn, cid)
+        detalle = _detalle_de_contenido(mazos, cli["oraciones_por_lote"], nombres)
+        if not detalle:
+            continue
+        if any(m.pedidos for m in mazos):
+            avisos.append(AvisoContenido(cli["codigo"], cli["nombre"], semana, detalle, None))
+            continue
+        cuerpo = _MARCADOR.sub(
+            lambda m: cli["nombre"] if m.group(1) == "nombre" else "\n".join(f"• {d}" for d in detalle),
+            _texto_fijo(conn, "aviso_contenido_cuerpo"))
+        avisos.append(AvisoContenido(
+            cli["codigo"], cli["nombre"], semana, detalle, cli["email"], mensaje(conn, "aviso_contenido_asunto", cli["nombre"]),
+            con_pie_de_soporte(conn, cuerpo, soporte), soporte))
+    return avisos
+
+
+def marcar_aviso_contenido(conn: psycopg.Connection[Any], codigo: str, semana: date) -> None:
+    """Registra que el aviso de contenido de esa semana ya se mando. Lanza ClienteNoExiste o AvisoYaEnviado."""
+    cid = id_por_codigo(conn, codigo)
+    _bloquear_cliente(conn, cid)
+    if _aviso_registrado(conn, cid, TIPO_AVISO_CONTENIDO, semana):
+        raise AvisoYaEnviado("Ese aviso ya se envio.")
+    conn.execute("INSERT INTO avisos (cliente_id, tipo, vence_el) VALUES (%s, %s, %s)", (cid, TIPO_AVISO_CONTENIDO, semana))

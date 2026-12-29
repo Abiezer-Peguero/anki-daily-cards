@@ -83,14 +83,14 @@ def contenido(conn, cliente_id, total, alias="aula", titulo="tema"):
     return cid
 
 
-def enviar_todo(conn, cliente_id, codigo):
-    """Genera y marca como enviados todos los lotes hasta que no quede nada. Devuelve (desde, hasta, cierra)."""
-    rangos = []
-    while (lote := repo.siguiente_lote(conn, cliente_id)) is not None:
+def enviar_todo(conn, cliente_id, codigo, clase=False):
+    """Genera y marca como enviados los envios hasta que no salga ninguno mas. Devuelve las partes de cada uno."""
+    envios = []
+    while (lote := repo.siguiente_lote(conn, cliente_id, clase=clase)) is not None:
         repo.marcar_enviado(conn, codigo, lote.numero_lote)
-        rangos.append((lote.desde_pos, lote.hasta_pos, lote.cierra_contenido))
-        assert len(rangos) < 100  # corta un bucle infinito si algo falla
-    return rangos
+        envios.append([tuple(x) for x in lote.partes])
+        assert len(envios) < 100  # corta un bucle infinito si algo falla
+    return envios
 
 
 def estado_de(conn, tabla, id_):
@@ -123,7 +123,7 @@ def test_crear_cliente_guarda_en_minusculas_y_solo_el_hmac(conn):
     assert fila["codigo"] == "cristofer" and fila["email"] == "cristofer@example.com"
     assert fila["cedula_hmac"] == hmac_cedula("00112345678", KEY)
     assert all("00112345678" not in str(valor) for valor in fila.values())  # la cedula no esta en ningun campo
-    assert fila["oraciones_por_lote"] == 10 and fila["estado"] == "activo"
+    assert fila["oraciones_por_lote"] == 60 and fila["estado"] == "activo"
 
 
 def test_misma_cedula_en_otro_formato_se_rechaza(conn):
@@ -198,7 +198,7 @@ def registrado_antes(conn, codigo="cristofer", cedula="001-1234567-8"):
 
 def test_al_completar_un_contenido_el_cliente_puede_mandar_otro(conn):
     cid = cliente(conn)
-    propio = contenido(conn, cid, 12)
+    propio = contenido(conn, cid, 20)
     enviar_todo(conn, cid, "cristofer")
     assert estado_de(conn, "contenidos", propio) == "completado"
     contenido(conn, cid, 12, titulo="segundo")
@@ -253,22 +253,17 @@ def test_no_se_cargan_oraciones_dos_veces(conn):
 
 
 # ------------------------------------------------------------------ lotes (DF3-10)
-def test_75_oraciones_en_lotes_de_10(conn):
+def test_75_oraciones_dan_siete_envios_de_10_y_sobran_5(conn):
     cid = cliente(conn, n=10)
     con = contenido(conn, cid, 75)
-    rangos = enviar_todo(conn, cid, "cristofer")
-    assert rangos == [(1, 10, False), (11, 20, False), (21, 30, False), (31, 40, False), (41, 50, False),
-                      (51, 60, False), (61, 75, True)]
-    assert estado_de(conn, "contenidos", con) == "completado"
+    envios = enviar_todo(conn, cid, "cristofer")
+    assert envios == [[(con, d, d + 9)] for d in range(1, 71, 10)]
+    assert estado_de(conn, "contenidos", con) == "listo"  # las 5 que sobran quedan guardadas
+    assert repo.motivo_sin_lote(conn, cid) == repo.MOTIVO_FALTAN
     numeros = [r["numero_lote"] for r in conn.execute("SELECT numero_lote FROM entregas ORDER BY numero_lote")]
     assert numeros == [1, 2, 3, 4, 5, 6, 7]
-    assert repo.siguiente_lote(conn, cid) is None
 
 
-def test_70_oraciones_en_lotes_de_15(conn):
-    cid = cliente(conn, n=15)
-    contenido(conn, cid, 70)
-    assert enviar_todo(conn, cid, "cristofer") == [(1, 15, False), (16, 30, False), (31, 45, False), (46, 70, True)]
 
 
 def test_cada_cliente_tiene_su_propio_tamano_de_lote(conn):
@@ -280,10 +275,11 @@ def test_cada_cliente_tiene_su_propio_tamano_de_lote(conn):
     assert repo.siguiente_lote(conn, b).n_oraciones == 15
 
 
-def test_menos_de_un_lote_se_envia_como_ultimo(conn):
+def test_con_menos_de_un_envio_no_sale_nada(conn):
     cid = cliente(conn, n=10)
     contenido(conn, cid, 7)
-    assert enviar_todo(conn, cid, "cristofer") == [(1, 7, True)]
+    assert repo.siguiente_lote(conn, cid) is None
+    assert repo.motivo_sin_lote(conn, cid) == repo.MOTIVO_FALTAN
 
 
 def test_los_datos_del_pie_del_mensaje(conn):
@@ -297,8 +293,8 @@ def test_los_datos_del_pie_del_mensaje(conn):
         lote = repo.siguiente_lote(conn, cid)
         repo.marcar_enviado(conn, "cristofer", lote.numero_lote)
     ultimo = repo.siguiente_lote(conn, cid)
-    assert (ultimo.indice_en_contenido, ultimo.total_lotes_contenido, ultimo.faltan_despues) == (7, 7, 0)
-    assert ultimo.cierra_contenido and ultimo.n_oraciones == 15
+    assert (ultimo.indice_en_contenido, ultimo.total_lotes_contenido, ultimo.faltan_despues) == (7, 7, 5)
+    assert not ultimo.cierra_contenido and ultimo.n_oraciones == 10
 
 
 def test_lote_sin_enviar_no_se_regenera(conn):
@@ -378,12 +374,18 @@ def test_el_txt_se_lee_con_el_lector_de_siempre(conn, tmp_path):
     assert [(p.english, p.spanish) for p in pares] == [(f"Sentence {i}.", f"Oracion {i}.") for i in range(1, 11)]
 
 
-def test_el_ultimo_lote_trae_todo_el_sobrante(conn):
+def test_el_txt_de_un_envio_junta_las_oraciones_de_sus_contenidos(conn):
     cid = cliente(conn, n=10)
-    contenido(conn, cid, 15)
+    a = contenido(conn, cid, 6, titulo="a")
+    b = contenido(conn, cid, 6, titulo="b")
     lote = repo.siguiente_lote(conn, cid)
-    assert lote.n_oraciones == 15
-    assert repo.armar_txt(conn, lote.entrega_id).count(" | ") == 15
+    assert (lote.partes, lote.n_oraciones, lote.faltan_despues) == ([(a, 1, 6), (b, 1, 4)], 10, 2)
+    assert repo.armar_txt(conn, lote.entrega_id).count(" | ") == 10
+    repo.guardar_job(conn, lote.entrega_id, "job_0123456789ab")
+    assert [r["job_id"] for r in conn.execute("SELECT job_id FROM entregas")] == ["job_0123456789ab"] * 2
+    repo.marcar_enviado(conn, "cristofer", 1)
+    assert [r["estado"] for r in conn.execute("SELECT estado FROM entregas")] == ["enviado"] * 2
+    assert [estado_de(conn, "contenidos", x) for x in (a, b)] == ["completado", "listo"]
     with pytest.raises(repo.LoteNoExiste):
         repo.armar_txt(conn, 999999)
 
@@ -395,21 +397,21 @@ def test_cliente_nuevo_no_recibe_el_contenido_de_clase_anterior_a_su_registro(co
     viejo = contenido(conn, None, 20, titulo="clase vieja")
     conn.execute("UPDATE contenidos SET recibido_en = now() - interval '5 days' WHERE id = %s", (viejo,))
     nuevo = cliente(conn, "nuevo", cedula="00100000002")
-    assert repo.siguiente_lote(conn, nuevo) is None
-    assert repo.siguiente_lote(conn, antiguo).contenido_id == viejo
+    assert repo.siguiente_lote(conn, nuevo, clase=True) is None
+    assert repo.siguiente_lote(conn, antiguo, clase=True).partes == [(viejo, 1, 20)]
     reciente = contenido(conn, None, 20, titulo="clase nueva")
-    assert repo.siguiente_lote(conn, nuevo).contenido_id == reciente
+    assert repo.siguiente_lote(conn, nuevo, clase=True).partes == [(reciente, 1, 20)]
 
 
 def test_el_contenido_de_clase_nunca_se_completa_para_todos(conn):
     cid = cliente(conn)
     conn.execute("UPDATE clientes SET registrado_en = now() - interval '10 days' WHERE id = %s", (cid,))
     clase = contenido(conn, None, 20, titulo="clase")
-    assert enviar_todo(conn, cid, "cristofer") == [(1, 10, False), (11, 20, True)]
+    assert enviar_todo(conn, cid, "cristofer", clase=True) == [[(clase, 1, 20)]]  # sale entero, no cuenta en las del envio
     assert estado_de(conn, "contenidos", clase) == "listo"
     otro = cliente(conn, "otro", cedula="00100000002")
     conn.execute("UPDATE clientes SET registrado_en = now() - interval '10 days' WHERE id = %s", (otro,))
-    assert repo.siguiente_lote(conn, otro).contenido_id == clase  # los demas todavia lo reciben completo
+    assert repo.siguiente_lote(conn, otro, clase=True).partes == [(clase, 1, 20)]  # los demas todavia lo reciben
 
 
 # ------------------------------------------------------------------ mensajes fijos (DF3-11, DF3-18)
@@ -448,32 +450,20 @@ def test_la_cola_del_cliente_se_entrega_en_orden_de_llegada(conn):
     con_llegada(conn, b, "2 days")
     c = contenido(conn, cid, 7, titulo="c")
     con_llegada(conn, c, "1 day")
-    assert lotes_de(conn, cid, "cristofer") == [(a, 1, 12, 1), (b, 1, 10, 2), (b, 11, 25, 3), (c, 1, 7, 4)]
-    assert [estado_de(conn, "contenidos", x) for x in (a, b, c)] == ["completado"] * 3
+    assert enviar_todo(conn, cid, "cristofer") == [
+        [(a, 1, 10)], [(a, 11, 12), (b, 1, 8)], [(b, 9, 18)], [(b, 19, 25), (c, 1, 3)]]
+    assert [estado_de(conn, "contenidos", x) for x in (a, b, c)] == ["completado", "completado", "listo"]
 
 
-def test_el_siguiente_contenido_no_empieza_hasta_terminar_el_anterior(conn):
-    cid = cliente(conn, n=10)
-    a = contenido(conn, cid, 25, titulo="a")
-    con_llegada(conn, a, "2 days")
-    b = contenido(conn, cid, 25, titulo="b")
-    con_llegada(conn, b, "1 day")
-    primero = repo.siguiente_lote(conn, cid)
-    repo.marcar_enviado(conn, "cristofer", primero.numero_lote)
-    segundo = repo.siguiente_lote(conn, cid)
-    assert (primero.contenido_id, segundo.contenido_id) == (a, a)  # sigue con a aunque b ya esta listo
-    assert estado_de(conn, "contenidos", b) == "listo"
 
 
-def test_clase_y_propio_comparten_la_cola_por_orden_de_llegada(conn):
+def test_clase_y_propio_van_por_separado(conn):
     cid = registrado_antes(conn)
     clase = contenido(conn, None, 12, titulo="clase")
-    con_llegada(conn, clase, "3 days")
     propio = contenido(conn, cid, 12, titulo="propio")
-    con_llegada(conn, propio, "2 days")
-    clase2 = contenido(conn, None, 12, titulo="clase 2")
-    con_llegada(conn, clase2, "1 day")
-    assert [x[0] for x in lotes_de(conn, cid, "cristofer")] == [clase, propio, clase2]
+    assert repo.siguiente_lote(conn, cid, clase=True).partes == [(clase, 1, 12)]
+    mio = repo.siguiente_lote(conn, cid)
+    assert (mio.partes, mio.clase, mio.numero_lote) == ([(propio, 1, 10)], False, 2)
 
 
 def test_un_contenido_listo_no_espera_a_uno_anterior_que_aun_no_tiene_oraciones(conn):
@@ -483,7 +473,7 @@ def test_un_contenido_listo_no_espera_a_uno_anterior_que_aun_no_tiene_oraciones(
     con_llegada(conn, a, "2 days")
     b = contenido(conn, cid, 12, titulo="b")
     con_llegada(conn, b, "1 day")
-    assert repo.siguiente_lote(conn, cid).contenido_id == b
+    assert repo.siguiente_lote(conn, cid).partes == [(b, 1, 10)]
 
 
 # ------------------------------------------------------------------ limite de pago (DF3-34)
@@ -566,13 +556,13 @@ def test_vencido_no_genera_lote_aunque_falten_y_al_pagar_sigue_donde_se_quedo(co
     cid = cliente_con_prueba_hasta(conn, date(2026, 12, 10))
     c = contenido(conn, cid, 30)
     primero = repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 10))  # el ultimo dia de la prueba todavia cubre
-    assert (primero.numero_lote, primero.desde_pos, primero.hasta_pos) == (1, 1, 10)
+    assert (primero.numero_lote, primero.partes) == (1, [(c, 1, 10)])
     repo.marcar_enviado(conn, "cristofer", 1, hoy=date(2026, 12, 10))
-    assert repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 11)) is None  # vencio: faltan 2 lotes y no sale ninguno
+    assert repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 11)) is None  # vencio: faltan 2 envios y no sale ninguno
     assert estado_de(conn, "contenidos", c) == "listo"  # la cola se conserva
     pago(conn, cid, "2026-12-15 09:00-04")
     segundo = repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 15))
-    assert (segundo.numero_lote, segundo.desde_pos, segundo.hasta_pos) == (2, 11, 20)
+    assert (segundo.numero_lote, segundo.partes) == (2, [(c, 11, 20)])
 
 
 def test_un_lote_generado_sin_enviar_tampoco_sale_con_el_periodo_vencido(conn):
@@ -593,7 +583,7 @@ def test_un_lote_generado_sin_enviar_tampoco_sale_con_el_periodo_vencido(conn):
 
 def test_con_el_periodo_vencido_los_otros_errores_de_enviar_no_se_tapan(conn):
     cid = cliente_con_prueba_hasta(conn, date(2026, 12, 10))
-    contenido(conn, cid, 5)
+    contenido(conn, cid, 10)
     lote = repo.siguiente_lote(conn, cid, hoy=date(2026, 12, 10))
     repo.marcar_enviado(conn, "cristofer", lote.numero_lote, hoy=date(2026, 12, 10))
     with pytest.raises(repo.LoteYaEnviado):
@@ -670,18 +660,6 @@ def generado_el(conn, entrega_id, dia):
     )
 
 
-def test_con_un_lote_por_dia_el_que_ya_recibio_el_de_hoy_no_recibe_otro(conn):
-    cid = cliente(conn, n=10)
-    contenido(conn, cid, 25)
-    lote = repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True)
-    assert (lote.numero_lote, lote.ya_generado) == (1, False)
-    generado_el(conn, lote.entrega_id, DIA)
-    repo.marcar_enviado(conn, "cristofer", 1, hoy=DIA)
-    assert repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True) is None
-    assert repo.motivo_sin_lote(conn, cid, hoy=DIA, un_lote_por_dia=True) == repo.MOTIVO_YA_TIENE_HOY
-    assert repo.motivo_sin_lote(conn, cid, hoy=DIA) == repo.MOTIVO_SIN_CONTENIDO  # sin la regla, es otro cuento
-    siguiente_dia = repo.siguiente_lote(conn, cid, hoy=DIA + timedelta(days=1), un_lote_por_dia=True)
-    assert (siguiente_dia.numero_lote, siguiente_dia.desde_pos, siguiente_dia.hasta_pos) == (2, 11, 25)
 
 
 def test_sin_la_regla_del_dia_se_puede_pedir_otro_lote_el_mismo_dia(conn):
@@ -693,58 +671,14 @@ def test_sin_la_regla_del_dia_se_puede_pedir_otro_lote_el_mismo_dia(conn):
     assert repo.siguiente_lote(conn, cid, hoy=DIA).numero_lote == 2
 
 
-def test_el_lote_sin_enviar_de_un_dia_anterior_se_devuelve_aunque_haya_regla_del_dia(conn):
-    cid = cliente(conn, n=10)
-    contenido(conn, cid, 25)
-    lote = repo.siguiente_lote(conn, cid, hoy=DIA)
-    generado_el(conn, lote.entrega_id, DIA - timedelta(days=1))
-    otra = repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True)
-    assert (otra.numero_lote, otra.ya_generado) == (1, True)
 
 
-def test_un_lote_enviado_otro_dia_no_impide_el_de_hoy(conn):
-    cid = cliente(conn, n=10)
-    contenido(conn, cid, 25)
-    lote = repo.siguiente_lote(conn, cid, hoy=DIA)
-    generado_el(conn, lote.entrega_id, DIA - timedelta(days=1))
-    repo.marcar_enviado(conn, "cristofer", 1, hoy=DIA)
-    assert repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True).numero_lote == 2
 
 
-def test_un_lote_descartado_hoy_no_cuenta_como_el_de_hoy(conn):
-    cid = cliente(conn, n=10)
-    contenido(conn, cid, 25)
-    lote = repo.siguiente_lote(conn, cid, hoy=DIA)
-    generado_el(conn, lote.entrega_id, DIA)
-    conn.execute("UPDATE entregas SET estado = 'descartado' WHERE id = %s", (lote.entrega_id,))
-    nuevo = repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True)
-    assert (nuevo.numero_lote, nuevo.desde_pos, nuevo.hasta_pos) == (1, 1, 10)
 
 
-def test_el_dia_se_cuenta_en_la_hora_del_negocio_no_en_utc(conn):
-    cid = cliente(conn, n=10)
-    contenido(conn, cid, 25)
-    lote = repo.siguiente_lote(conn, cid, hoy=DIA)
-    # 22:30 del 1 dic en Santo Domingo (UTC-4) ya es el 2 dic en UTC: para el negocio sigue siendo el 1
-    conn.execute(
-        "UPDATE entregas SET generado_en = (%s::timestamp) AT TIME ZONE 'America/Santo_Domingo' WHERE id = %s",
-        ("2026-12-01 22:30", lote.entrega_id),
-    )
-    repo.marcar_enviado(conn, "cristofer", 1, hoy=DIA)
-    assert repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True) is None
-    assert repo.siguiente_lote(conn, cid, hoy=DIA + timedelta(days=1), un_lote_por_dia=True).numero_lote == 2
 
 
-def test_el_motivo_ya_tiene_el_de_hoy_va_despues_de_inactivo_y_vencido(conn):
-    cid = cliente_con_prueba_hasta(conn, DIA)
-    contenido(conn, cid, 25)
-    lote = repo.siguiente_lote(conn, cid, hoy=DIA, un_lote_por_dia=True)
-    manana = DIA + timedelta(days=1)
-    generado_el(conn, lote.entrega_id, manana)
-    repo.marcar_enviado(conn, "cristofer", 1, hoy=DIA)
-    assert repo.motivo_sin_lote(conn, cid, hoy=manana, un_lote_por_dia=True) == repo.MOTIVO_VENCIDO
-    conn.execute("UPDATE clientes SET estado = 'inactivo' WHERE id = %s", (cid,))
-    assert repo.motivo_sin_lote(conn, cid, hoy=manana, un_lote_por_dia=True) == repo.MOTIVO_INACTIVO
 
 
 def test_activos_con_codigo_lista_id_y_codigo_de_los_activos_en_orden(conn):
@@ -1165,9 +1099,9 @@ def test_registrar_crea_al_cliente_con_14_dias_de_prueba_y_solo_guarda_el_hmac(c
     assert repo.vence_el(conn, c.cliente_id) == hoy + timedelta(days=15)  # la prueba cubre hasta hoy + 14 (vence el siguiente)
 
 
-def test_el_lote_por_defecto_es_10_y_el_codigo_se_puede_indicar(conn, con_clave):
+def test_el_lote_por_defecto_es_60_y_el_codigo_se_puede_indicar(conn, con_clave):
     c = nuevo(conn, codigo="Ana_M")
-    assert (c.codigo, c.oraciones_por_lote) == ("ana_m", 10)
+    assert (c.codigo, c.oraciones_por_lote) == ("ana_m", 60)
 
 
 def test_el_correo_de_bienvenida_lleva_nombre_fecha_y_no_deja_llaves(conn, con_clave):
@@ -1261,7 +1195,7 @@ def test_cambiar_el_lote_y_el_nombre_dice_lo_anterior_y_lo_nuevo(conn, con_clave
     cid = nuevo(conn).cliente_id
     r = repo.cambiar_cliente(conn, "ana", lote=15, nombre="  Ana   María  Pérez ")
     assert (r.codigo, r.nombre, r.por_cedula, r.bienvenida) == ("ana", "Ana María Pérez", False, None)
-    assert r.cambios == {"lote": {"antes": 10, "despues": 15}, "nombre": {"antes": "Ana Pérez", "despues": "Ana María Pérez"}}
+    assert r.cambios == {"lote": {"antes": 60, "despues": 15}, "nombre": {"antes": "Ana Pérez", "despues": "Ana María Pérez"}}
     fila = conn.execute("SELECT nombre, oraciones_por_lote, email FROM clientes WHERE id = %s", (cid,)).fetchone()
     assert (fila["nombre"], fila["oraciones_por_lote"], fila["email"]) == ("Ana María Pérez", 15, "ana@example.com")
 
@@ -1276,7 +1210,7 @@ def test_cambiar_el_correo_trae_la_bienvenida_para_el_correo_nuevo(conn, con_cla
 
 def test_cambiar_algo_que_ya_es_igual_no_cambia_nada_ni_manda_bienvenida(conn, con_clave):
     nuevo(conn)
-    r = repo.cambiar_cliente(conn, "ana", correo="ANA@example.com", lote=10, nombre="Ana  Pérez")
+    r = repo.cambiar_cliente(conn, "ana", correo="ANA@example.com", lote=60, nombre="Ana  Pérez")
     assert r.cambios == {} and r.bienvenida is None
 
 
@@ -1298,7 +1232,7 @@ def test_un_cambio_no_valido_dice_cual_campo_y_no_cambia_nada(conn, con_clave, k
     assert (exc.value.campo, exc.value.duplicado) == (campo, duplicado)
     assert "example.com" not in str(exc.value) and "1234567" not in str(exc.value)
     fila = conn.execute("SELECT nombre, oraciones_por_lote, email FROM clientes WHERE id = %s", (cid,)).fetchone()
-    assert (fila["nombre"], fila["oraciones_por_lote"], fila["email"]) == ("Ana Pérez", 10, "ana@example.com")
+    assert (fila["nombre"], fila["oraciones_por_lote"], fila["email"]) == ("Ana Pérez", 60, "ana@example.com")
 
 
 def test_cambiar_a_un_cliente_que_no_existe_o_sin_la_clave(conn, con_clave, monkeypatch):
