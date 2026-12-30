@@ -580,9 +580,9 @@ def test_el_envio_da_a_n8n_lo_que_necesita_para_mandar_el_correo(api, conn):  # 
     assert r.status_code == 200
     assert r.json() == {
         "codigo": "cristofer", "nombre": "Cliente cristofer", "email": "ana.perez@example.com", "numero_lote": 1,
-        "asunto": "Tarjetas de Anki hoy",
-        "texto": "Hola Cliente cristofer. Adjunto tu paquete de tarjetas Anki de hoy: ábrelo con Anki para importarlo. "
-                 "Que lo disfrutes.",
+        "asunto": "Tus tarjetas Anki de la semana",
+        "texto": "Hola Cliente cristofer. Adjunto tus tarjetas de la semana: 10 oraciones del mazo English Immersion. "
+                 "Ábrelo con Anki para importarlo. Te sugerimos estudiar 10 nuevas al día.",
         "job_id": job_id, "nombre_archivo": "cristofer_lote1.apkg", "cierra_contenido": False,
         "vence_el": (date.today() + timedelta(days=31)).isoformat(),  # noqa: DTZ011
         "soporte": None,
@@ -600,7 +600,7 @@ def test_el_correo_ya_no_lleva_aviso_de_ultimo_lote(api, conn):  # noqa: F811
     lote_listo(api, conn, total=10)
     r = envio(api).json()
     assert r["cierra_contenido"] is True
-    assert r["texto"] == repo.mensaje(conn, "correo_cuerpo", "Cliente cristofer")
+    assert r["texto"] == repo.mensaje(conn, "correo_cuerpo", "Cliente cristofer", mazo="English Immersion", cantidad=10)
 
 
 def test_el_texto_sale_de_la_tabla_mensajes(api, conn):  # noqa: F811
@@ -851,7 +851,7 @@ def test_el_envio_lleva_el_correo_de_soporte_al_final_y_para_el_reply_to(api, co
     conn.execute("INSERT INTO mensajes (clave, texto) VALUES ('correo_soporte', ' ayuda@example.com ')")
     r = envio(api).json()
     assert r["soporte"] == "ayuda@example.com"
-    assert r["texto"].endswith("Que lo disfrutes.\n\n" + PIE_SOPORTE)
+    assert r["texto"].endswith("10 nuevas al día.\n\n" + PIE_SOPORTE)
 
 
 

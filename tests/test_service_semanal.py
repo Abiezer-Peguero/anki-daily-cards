@@ -150,7 +150,6 @@ def avisos(conn, dia):  # noqa: F811
 def test_el_viernes_lista_todos_los_mazos_por_debajo(conn):  # noqa: F811
     cid = nuevo(conn)
     mio(conn, cid, 10, "movies", 5)
-    mio(conn, cid, 200, "podcast", 4)
     mio(conn, cid, 45, "news", 3)
     assert avisos(conn, LUNES) == [] and avisos(conn, VIERNES + timedelta(days=2)) == []  # solo viernes y sabado
     (a,) = avisos(conn, VIERNES)
@@ -189,3 +188,39 @@ def test_los_endpoints_del_aviso(api, conn, monkeypatch):  # noqa: F811
     assert api.post(url, json={"semana": r[0]["semana"]}, headers=HEADERS).status_code == 409
     assert api.get("/avisos/contenido", headers=HEADERS).json()["avisos"] == []
     assert api.get("/avisos/contenido").status_code == 401
+
+
+def test_no_hay_aviso_si_otro_mazo_ya_cubre_la_semana_que_viene(conn):  # noqa: F811
+    """DF3-78 (1A): con 200 de Podcast y 10 de Movies no se avisa nada."""
+    cid = nuevo(conn)
+    mio(conn, cid, 10, "movies", 5)
+    mio(conn, cid, 200, "podcast", 4)
+    assert avisos(conn, VIERNES) == []
+
+
+def test_si_un_enlace_pendiente_frena_al_mazo_que_alcanza_se_avisa_al_operador(conn):  # noqa: F811
+    """El primer mazo espera sus .txt, así que el de 200 todavía no puede salir: no está cubierto."""
+    cid = nuevo(conn)
+    mio(conn, cid, 10, "movies", 5)
+    repo.crear_contenido(conn, cliente_id=cid, titulo="x", origen="enlace", enlace=URL, deck_alias="movies")
+    mio(conn, cid, 200, "podcast", 3)
+    mio(conn, cid, 5, "news", 2)
+    (a,) = avisos(conn, VIERNES)
+    assert (a.email, a.detalle) == (None, ["News: tienes 5 de 60 (faltan 55)"])
+
+
+def test_el_envio_de_clase_y_el_semanal_llevan_cada_uno_su_texto(conn):  # noqa: F811
+    """DF3-78: la clase no promete tarjetas de la semana; el semanal dice mazo y cantidad."""
+    cid = nuevo(conn)
+    mio(conn, cid, 60, "movies", 2)
+    contenido(conn, None, 7, alias="aula", titulo="clase de hoy")
+    hoy = repo.hoy(conn) + timedelta(days=1)
+    envios = {}
+    for clase in (True, False):
+        lote = repo.siguiente_lote(conn, cid, hoy=hoy, clase=clase)
+        envios[clase] = repo.preparar_envio(conn, lote.codigo, lote.numero_lote, hoy=hoy, nombres=config.DECKS)
+    assert envios[True].asunto == "Tus tarjetas Anki de clase"
+    assert envios[True].texto.startswith("Hola Cliente cristofer. Adjunto las tarjetas del contenido de clase: 7 oraciones. ")
+    assert envios[False].asunto == "Tus tarjetas Anki de la semana"
+    assert envios[False].texto.startswith("Hola Cliente cristofer. Adjunto tus tarjetas de la semana: 60 oraciones del mazo Movies. ")
+    assert "{" not in envios[True].texto + envios[False].texto

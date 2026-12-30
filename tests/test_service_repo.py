@@ -416,7 +416,10 @@ def test_el_contenido_de_clase_nunca_se_completa_para_todos(conn):
 
 # ------------------------------------------------------------------ mensajes fijos (DF3-11, DF3-18)
 def test_mensajes_fijos_reemplazan_el_nombre(conn):
-    assert "Ana" in repo.mensaje(conn, "correo_cuerpo", "Ana") and "{nombre}" not in repo.mensaje(conn, "correo_cuerpo", "Ana")
+    semanal = repo.mensaje(conn, "correo_cuerpo", "Ana", mazo="Movies", cantidad=60)
+    assert "Ana" in semanal and "60 oraciones del mazo Movies" in semanal and "{" not in semanal
+    with pytest.raises(ValueError, match="mazo|cantidad"):  # nunca sale una llave al cliente
+        repo.mensaje(conn, "correo_cuerpo", "Ana")
     # DF3-42: el aviso de ultimo lote va como segundo parrafo del correo (que ya saluda): sin saludo propio y solo pide un enlace
     ultimo = repo.mensaje(conn, "ultimo_lote", "Ana")
     assert "{nombre}" not in ultimo and not ultimo.startswith("Hola") and "audio" not in ultimo.lower() and "enlace" in ultimo
@@ -1249,9 +1252,10 @@ def test_cambiar_a_un_cliente_que_no_existe_o_sin_la_clave(conn, con_clave, monk
 def test_los_textos_al_cliente_nombran_todos_los_mazos(conn):
     """DF3-65 a DF3-67: un mazo nuevo en config.DECKS debe aparecer tambien en los mensajes que ve el cliente."""
     for clave in ("bienvenida_cuerpo", "bienvenida_pago_cuerpo", "ultimo_lote"):
-        texto = repo.mensaje(conn, clave, "Ana", "26 de diciembre de 2026")
+        texto = repo.mensaje(conn, clave, "Ana", "26 de diciembre de 2026", cantidad=60)
         for alias, nombre in config.DECKS.items():
-            if clave == "ultimo_lote" and alias == "aula":  # el contenido de clase no lo pide el cliente
+            if alias == "aula":  # el contenido de clase no lo pide el cliente ni se anuncia (DF3-78)
+                assert nombre not in texto, clave
                 continue
             assert nombre in texto, (clave, alias)
         assert "{" not in texto, clave
@@ -1269,9 +1273,11 @@ def test_la_migracion_014_deja_los_mismos_textos_que_la_siembra(conn):
         conn.execute("UPDATE mensajes SET texto = %s WHERE clave = %s", (antes + viejo + despues, clave))
     conn.execute("UPDATE mensajes SET texto = %s WHERE clave = 'ultimo_lote'", (
         "Este archivo es el último de todo el contenido generado hasta ahora. Si quieres más oraciones, envíanos otro enlace.",))
-    sql = (Path(__file__).resolve().parents[1] / "db" / "migrations" / "014_mazos.sql").read_text(encoding="utf-8")
-    for _ in range(2):  # repetirla no cambia nada
-        conn.execute(sql)
+    carpeta = Path(__file__).resolve().parents[1] / "db" / "migrations"
+    sqls = [(carpeta / n).read_text(encoding="utf-8") for n in ("014_mazos.sql", "018_textos_semanales.sql")]
+    for _ in range(2):  # repetirlas no cambia nada
+        for sql in sqls:  # la 018 quita despues la linea de la clase que la 014 puso (DF3-78)
+            conn.execute(sql)
         assert leer() == sembrados
 
 
@@ -1281,7 +1287,7 @@ def test_los_cuatro_textos_que_piden_el_comprobante_piden_adjuntarlo_como_archiv
     for clave in ("aviso_prueba_cuerpo", "aviso_pago_cuerpo"):
         assert repo.mensaje(conn, clave, "Ana", "26 de diciembre de 2026").endswith(frase), clave
     for clave in ("bienvenida_cuerpo", "bienvenida_pago_cuerpo"):
-        assert repo.mensaje(conn, clave, "Ana", "26 de diciembre de 2026").endswith(frase), clave
+        assert repo.mensaje(conn, clave, "Ana", "26 de diciembre de 2026", cantidad=60).endswith(frase), clave
     c = nuevo(conn)
     assert c.bienvenida.texto.count(frase) == 1 and "{" not in c.bienvenida.texto
 
@@ -1310,7 +1316,7 @@ def test_un_pago_que_cubre_un_mes_trae_el_correo_de_confirmacion(conn, con_clave
     c = p.confirmacion
     assert (c.codigo, c.nombre, c.email, c.asunto, c.soporte) == ("cristofer", "Cliente cristofer", "ana@example.com", "Recibimos tu pago", None)
     assert c.texto == (f"Hola Cliente cristofer. Recibimos tu pago. Tu plan de tarjetas Anki cubre hasta el {fecha_larga(p.vence_el - timedelta(days=1))}. "
-                       "Seguirás recibiendo tus tarjetas de lunes a sábado. Gracias por tu confianza.")
+                       "Seguirás recibiendo tus tarjetas cada semana. Gracias por tu confianza.")
     assert "{" not in c.texto and "1234567" not in repr(p)
 
 

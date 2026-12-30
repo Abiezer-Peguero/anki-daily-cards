@@ -154,6 +154,8 @@ def _mensaje_de_carga(carga: repo.Carga, mazo: str, repetidas: int) -> str:
                   f"escribe: descartar {carga.abierta}")
     if carga.aviso:
         texto += f"\n⚠️ {_AVISOS_DE_CARGA[carga.aviso]}: hoy no recibiría envíos."
+    if carga.sale_hoy:
+        texto += "\n📬 Ya completa el envío de esta semana y aún no le ha salido: escribe hoy para mandarlo."
     return texto
 
 
@@ -172,6 +174,7 @@ def _base_o_503() -> Iterator[None]:
 def _lote_a_json(lote: repo.Lote) -> dict[str, Any]:
     datos = dataclasses.asdict(lote)
     datos.pop("cliente_id")  # id interno: afuera se usa el codigo
+    datos["mazo"] = config.DECKS.get(lote.deck_alias, lote.deck_alias)  # nombre visible, para el resumen del bot
     return datos
 
 
@@ -531,7 +534,7 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
         `lote_ya_enviado`, `periodo_vencido` (con `vence_el`) o `apkg_no_listo` (con `estado`)."""
         try:
             with _base_o_503(), connect() as conn:
-                datos = repo.preparar_envio(conn, codigo, numero_lote)
+                datos = repo.preparar_envio(conn, codigo, numero_lote, nombres=config.DECKS)
                 vence = repo.vence_el(conn, repo.id_por_codigo(conn, codigo))
         except (repo.ClienteNoExiste, repo.LoteNoExiste) as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc

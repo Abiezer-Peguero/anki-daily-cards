@@ -125,9 +125,13 @@ Envíanos otro enlace en un correo NUEVO a la dirección desde la que te llegan 
     ('contenido_en_cola',
      'Hola {nombre}. Recibimos tu contenido y quedó en tu cola: lo recibirás cuando termines de recibir el contenido anterior.'),
     ('correo_asunto',
-     'Tarjetas de Anki hoy'),
+     'Tus tarjetas Anki de la semana'),
     ('correo_cuerpo',
-     'Hola {nombre}. Adjunto tu paquete de tarjetas Anki de hoy: ábrelo con Anki para importarlo. Que lo disfrutes.'),
+     'Hola {nombre}. Adjunto tus tarjetas de la semana: {cantidad} oraciones del mazo {mazo}. Ábrelo con Anki para importarlo. Te sugerimos estudiar 10 nuevas al día.'),
+    ('clase_asunto',
+     'Tus tarjetas Anki de clase'),
+    ('clase_cuerpo',
+     'Hola {nombre}. Adjunto las tarjetas del contenido de clase: {cantidad} oraciones. Ábrelo con Anki para importarlo.'),
     ('datos_de_pago',
      'Escríbenos para recibir los datos de pago.'),
     ('aviso_prueba_asunto',
@@ -149,12 +153,11 @@ Cuando hagas el pago, envía el comprobante al correo de soporte que aparece al 
     ('bienvenida_cuerpo',
      'Hola {nombre}. Te damos la bienvenida a tus tarjetas Anki.
 
-Cómo funciona: de lunes a sábado recibirás un correo con un archivo adjunto con tus tarjetas del día (oraciones en inglés con su traducción y audio). Ábrelo con Anki para importarlo.
+Cómo funciona: cada semana recibirás un correo con un archivo adjunto con {cantidad} oraciones en inglés, con traducción y audio, todas de un mismo mazo. Ábrelo con Anki para importarlo. Sale el lunes; si todavía no están completas, sale en cuanto lo estén (no enviamos los domingos). Si un video no alcanza, envíanos otro del mismo mazo (hasta 5 enlaces al día).
 
 Para empezar a recibir contenido, envíanos un correo NUEVO a la misma dirección desde la que te llegó este (no uses «Responder») con el enlace del video de YouTube que quieras estudiar, y escribe en el asunto el nombre del mazo. Por ejemplo, asunto: Movies
 
 Estos son los mazos. Guarda esta lista para saber a cuál pertenece tu contenido:
-• English Immersion (lo que se ve en clase; ese lo cargamos nosotros)
 • Blogs (blogs y vlogs en video)
 • Podcast (episodios de podcast)
 • Movies (películas)
@@ -169,12 +172,11 @@ Tu prueba gratuita cubre hasta el {fecha}. Cuando termine, para seguir recibién
     ('bienvenida_pago_cuerpo',
      'Hola {nombre}. Te damos la bienvenida a tus tarjetas Anki.
 
-Cómo funciona: de lunes a sábado recibirás un correo con un archivo adjunto con tus tarjetas del día (oraciones en inglés con su traducción y audio). Ábrelo con Anki para importarlo.
+Cómo funciona: cada semana recibirás un correo con un archivo adjunto con {cantidad} oraciones en inglés, con traducción y audio, todas de un mismo mazo. Ábrelo con Anki para importarlo. Sale el lunes; si todavía no están completas, sale en cuanto lo estén (no enviamos los domingos). Si un video no alcanza, envíanos otro del mismo mazo (hasta 5 enlaces al día).
 
 Para empezar a recibir contenido, envíanos un correo NUEVO a la misma dirección desde la que te llegó este (no uses «Responder») con el enlace del video de YouTube que quieras estudiar, y escribe en el asunto el nombre del mazo. Por ejemplo, asunto: Movies
 
 Estos son los mazos. Guarda esta lista para saber a cuál pertenece tu contenido:
-• English Immersion (lo que se ve en clase; ese lo cargamos nosotros)
 • Blogs (blogs y vlogs en video)
 • Podcast (episodios de podcast)
 • Movies (películas)
@@ -189,7 +191,7 @@ Cuando se acerque el fin de tu mes pagado te avisaremos. Para renovar, haz tu pa
     ('pago_asunto',
      'Recibimos tu pago'),
     ('pago_cuerpo',
-     'Hola {nombre}. Recibimos tu pago. Tu plan de tarjetas Anki cubre hasta el {fecha}. Seguirás recibiendo tus tarjetas de lunes a sábado. Gracias por tu confianza.');
+     'Hola {nombre}. Recibimos tu pago. Tu plan de tarjetas Anki cubre hasta el {fecha}. Seguirás recibiendo tus tarjetas cada semana. Gracias por tu confianza.');
 
 -- 8. repartos (DF3-40): un renglon por dia en que el reparto diario ya empezo. n8n lo reclama con
 --    POST /reparto/iniciar: el primero que inserta la fecha del dia hace el reparto; los demas no.

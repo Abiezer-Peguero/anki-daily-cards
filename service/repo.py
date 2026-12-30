@@ -17,7 +17,7 @@ import psycopg
 from psycopg import errors
 
 from service.cedula import CedulaInvalida, clave_hmac, hmac_cedula
-from service.lotes import POR_ENVIO, VIERNES, lunes_de, repartir
+from service.lotes import POR_ENVIO, VIERNES, es_dia_de_envio, lunes_de, repartir
 from service.periodo import ZONA_NEGOCIO, calcular_vencimiento, esta_cubierto, fecha_larga
 
 CODIGO_DE_CLASE = "clase"
@@ -312,6 +312,7 @@ class Carga:
     pedido_id: int | None = None  # la peticion por enlace que cerro esta carga (DF3-69)
     trabajo: str | None = None  # el job_id de la descarga de esa peticion
     abierta: int | None = None  # peticion ya entregada al operador que sigue sin oraciones (se cargo sin numero)
+    sale_hoy: bool = False  # ya se puede armar el envio de esta semana, que aun no ha salido (DF3-78): basta `hoy`
 
 
 def cargar_contenido(
@@ -360,6 +361,7 @@ def cargar_contenido(
 
     del_mazo = por_lote = 0
     mazo_antes = aviso = None
+    sale_hoy = False
     if cli is not None:
         por_lote = cli["oraciones_por_lote"]
         if cli["estado"] != "activo":
@@ -380,6 +382,9 @@ def cargar_contenido(
         del_mazo = next(m.disponibles for m in mazos if m.deck_alias == deck_alias)
         primero = next((m for m in mazos if m.disponibles >= por_lote or m.pedidos), None)
         mazo_antes = primero.deck_alias if primero is not None and primero.deck_alias != deck_alias else None
+        dia = _hoy(conn)
+        sale_hoy = (aviso is None and es_dia_de_envio(dia) and not _tiene_envio_de_la_semana(conn, cli["id"], dia)
+                    and bool(_partes_semanales(conn, cli["id"], por_lote)))
     abierta = None
     if cli is not None and peticion is None:
         fila = conn.execute(
@@ -391,7 +396,7 @@ def cargar_contenido(
         contenido_id=contenido_id, codigo=cli["codigo"] if cli else None, nombre=cli["nombre"] if cli else None,
         oraciones=n, del_mazo=del_mazo, por_lote=por_lote, mazo_antes=mazo_antes, aviso=aviso,
         pedido_id=peticion["id"] if peticion else None, trabajo=peticion["trabajo"] if peticion else None,
-        abierta=abierta,
+        abierta=abierta, sale_hoy=sale_hoy,
     )
 
 
@@ -723,16 +728,23 @@ class Envio:
     soporte: str | None = None  # correo de soporte (DF3-52): ya va en la ultima linea del texto y es el Reply-To; None si no hay
 
 
-def preparar_envio(conn: psycopg.Connection[Any], codigo: str, numero_lote: int, hoy: date | None = None) -> Envio:
+def preparar_envio(
+    conn: psycopg.Connection[Any], codigo: str, numero_lote: int, hoy: date | None = None,
+    nombres: dict[str, str] | None = None,
+) -> Envio:
     """Datos del correo de un envio, SIN cambiar nada (solo lectura). Mismas reglas que `marcar_enviado`: lanza
-    ClienteNoExiste, LoteNoExiste, LoteYaEnviado o PeriodoVencido. El texto sale de `mensajes` (`correo_asunto` y
-    `correo_cuerpo`). Ya no hay aviso de ultimo lote: lo reemplaza el aviso del viernes (DF3-75)."""
+    ClienteNoExiste, LoteNoExiste, LoteYaEnviado o PeriodoVencido. El texto sale de `mensajes`: `correo_asunto` y
+    `correo_cuerpo` para el envio semanal, `clase_asunto` y `clase_cuerpo` para el de clase (DF3-78). `nombres`: alias ->
+    nombre del mazo. Ya no hay aviso de ultimo lote: lo reemplaza el aviso del viernes (DF3-75)."""
     cliente_id, entrega_id = _entrega_a_enviar(conn, codigo, numero_lote, hoy, bloquear=False)
     lote = _cargar_lote(conn, entrega_id, ya_generado=False)
     email = conn.execute("SELECT email FROM clientes WHERE id = %s", (cliente_id,)).fetchone()["email"]
-    texto = mensaje(conn, "correo_cuerpo", lote.nombre)
+    tipo = "clase" if lote.clase else "correo"
+    datos = {"mazo": (nombres or {}).get(lote.deck_alias, lote.deck_alias), "cantidad": lote.n_oraciones}
+    texto = mensaje(conn, f"{tipo}_cuerpo", lote.nombre, **datos)
     soporte = correo_soporte(conn)
-    return Envio(lote, email, mensaje(conn, "correo_asunto", lote.nombre), con_pie_de_soporte(conn, texto, soporte), soporte)
+    asunto = mensaje(conn, f"{tipo}_asunto", lote.nombre, **datos)
+    return Envio(lote, email, asunto, con_pie_de_soporte(conn, texto, soporte), soporte)
 
 
 def armar_txt(conn: psycopg.Connection[Any], entrega_id: int) -> str:
@@ -766,7 +778,7 @@ def guardar_job(conn: psycopg.Connection[Any], entrega_id: int, job_id: str) -> 
         raise LoteNoExiste("No existe esa entrega.")
 
 
-_MARCADOR = re.compile(r"\{(nombre|fecha|detalle|datos_de_pago)\}")
+_MARCADOR = re.compile(r"\{(nombre|fecha|detalle|datos_de_pago|mazo|cantidad)\}")
 
 
 def _texto_fijo(conn: psycopg.Connection[Any], clave: str) -> str:
@@ -776,10 +788,14 @@ def _texto_fijo(conn: psycopg.Connection[Any], clave: str) -> str:
     return row["texto"]
 
 
-def mensaje(conn: psycopg.Connection[Any], clave: str, nombre: str, fecha: str | None = None) -> str:
+def mensaje(
+    conn: psycopg.Connection[Any], clave: str, nombre: str, fecha: str | None = None, mazo: str | None = None,
+    cantidad: int | None = None,
+) -> str:
     """Un texto fijo de la tabla `mensajes` con sus marcadores reemplazados: {nombre}; {fecha} (el texto de la fecha ya
-    escrita, p. ej. 26 de diciembre de 2026; si el mensaje la lleva y no se da, es un error para no mandar la llave al
-    cliente); y {datos_de_pago}, que se toma de la clave `datos_de_pago` (solo con {nombre} reemplazado en ella).
+    escrita, p. ej. 26 de diciembre de 2026); {mazo} y {cantidad} (mazo y numero de oraciones de un envio). Si el mensaje
+    lleva uno de esos y no se da, es un error para no mandar la llave al cliente. Y {datos_de_pago}, que se toma de la clave
+    `datos_de_pago` (solo con {nombre} reemplazado en ella).
     Todo se reemplaza en una sola pasada: un valor que traiga llaves (un nombre raro) no se vuelve a interpretar."""
     texto = _texto_fijo(conn, clave)
 
@@ -787,10 +803,11 @@ def mensaje(conn: psycopg.Connection[Any], clave: str, nombre: str, fecha: str |
         marcador = m.group(1)
         if marcador == "nombre":
             return nombre
-        if marcador == "fecha":
-            if fecha is None:
-                raise ValueError(f"El mensaje '{clave}' lleva {{fecha}} y no se dio la fecha.")
-            return fecha
+        if marcador in ("fecha", "mazo", "cantidad"):
+            dado = {"fecha": fecha, "mazo": mazo, "cantidad": cantidad}[marcador]
+            if dado is None:
+                raise ValueError(f"El mensaje '{clave}' lleva {{{marcador}}} y no se dio ese dato.")
+            return str(dado)
         return _texto_fijo(conn, "datos_de_pago").replace("{nombre}", nombre)
 
     return _MARCADOR.sub(valor, texto)
@@ -1053,14 +1070,16 @@ def bienvenida_de(conn: psycopg.Connection[Any], codigo: str) -> Bienvenida:
     """El correo de bienvenida de un cliente que ya existe, solo lectura: con la fecha en que termina su prueba, o la version
     de quien paga desde el primer dia (sin prueba, DF3-57) si no tiene. Lanza ClienteNoExiste."""
     fila = conn.execute(
-        "SELECT codigo, nombre, email, prueba_hasta FROM clientes WHERE codigo = %s", (codigo.strip().lower(),)
+        "SELECT codigo, nombre, email, prueba_hasta, oraciones_por_lote FROM clientes WHERE codigo = %s",
+        (codigo.strip().lower(),)
     ).fetchone()
     if fila is None:
         raise ClienteNoExiste("No existe ese cliente.")
     if fila["prueba_hasta"] is None:
-        texto = mensaje(conn, "bienvenida_pago_cuerpo", fila["nombre"])
+        texto = mensaje(conn, "bienvenida_pago_cuerpo", fila["nombre"], cantidad=fila["oraciones_por_lote"])
     else:
-        texto = mensaje(conn, "bienvenida_cuerpo", fila["nombre"], fecha_larga(fila["prueba_hasta"]))
+        texto = mensaje(conn, "bienvenida_cuerpo", fila["nombre"], fecha_larga(fila["prueba_hasta"]),
+                        cantidad=fila["oraciones_por_lote"])
     soporte = correo_soporte(conn)
     return Bienvenida(
         codigo=fila["codigo"], nombre=fila["nombre"], email=fila["email"], asunto=mensaje(conn, "bienvenida_asunto", fila["nombre"]),
@@ -1291,7 +1310,8 @@ def _detalle_de_contenido(mazos: list[_Mazo], por_envio: int, nombres: dict[str,
 
 def avisos_de_contenido(conn: psycopg.Connection[Any], nombres: dict[str, str], hoy: date | None = None) -> list[AvisoContenido]:
     """Los avisos de contenido que falta, SIN cambiar nada. Tocan viernes y sabado, una vez por semana, a cada cliente activo
-    y con el periodo vigente que tenga algun mazo por debajo de un envio completo, o nada. `nombres`: alias -> nombre del mazo."""
+    y con el periodo vigente cuyo proximo envio NO se pueda armar todavia (DF3-78); lista sus mazos por debajo de un envio
+    completo, o dice que no le queda nada. `nombres`: alias -> nombre del mazo."""
     dia = hoy or _hoy(conn)
     if dia.weekday() < VIERNES or dia.weekday() > VIERNES + 1:
         return []
@@ -1302,6 +1322,8 @@ def avisos_de_contenido(conn: psycopg.Connection[Any], nombres: dict[str, str], 
         if not esta_cubierto(_vence_el(conn, cid), dia) or _aviso_registrado(conn, cid, TIPO_AVISO_CONTENIDO, semana):
             continue
         cli = conn.execute("SELECT codigo, nombre, email, oraciones_por_lote FROM clientes WHERE id = %s", (cid,)).fetchone()
+        if _partes_semanales(conn, cid, cli["oraciones_por_lote"]):
+            continue  # la semana que viene ya esta cubierta
         mazos = _mazos(conn, cid)
         detalle = _detalle_de_contenido(mazos, cli["oraciones_por_lote"], nombres)
         if not detalle:

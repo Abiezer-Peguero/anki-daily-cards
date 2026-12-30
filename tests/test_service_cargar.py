@@ -44,7 +44,8 @@ def test_pide_la_api_key(api):  # noqa: F811
     assert cargar(api, headers={}).status_code == 401
 
 
-def test_25_oraciones_con_envios_de_10_salen_como_10_y_10_y_sobran_5(api, conn):  # noqa: F811
+def test_25_oraciones_con_envios_de_10_salen_como_10_y_10_y_sobran_5(api, conn, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(repo, "es_dia_de_envio", lambda dia: False)  # el aviso de `hoy` se prueba aparte
     cid = cliente(conn)
     r = cargar(api)
     assert r.status_code == 200
@@ -57,7 +58,8 @@ def test_25_oraciones_con_envios_de_10_salen_como_10_y_10_y_sobran_5(api, conn):
     assert [lote(conn, cid).n_oraciones, lote(conn, cid).n_oraciones, lote(conn, cid)] == [10, 10, None]
 
 
-def test_dice_cuantas_faltan_y_que_mazo_va_antes(api, conn):  # noqa: F811
+def test_dice_cuantas_faltan_y_que_mazo_va_antes(api, conn, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(repo, "es_dia_de_envio", lambda dia: False)  # el aviso de `hoy` se prueba aparte
     cliente(conn)
     r = cargar(api, oraciones=txt(4))
     assert r.json()["mensaje"].endswith("mazo aula. Tiene 4 de 10 en ese mazo: faltan 6.")
@@ -241,3 +243,33 @@ def test_la_marca_sobrevive_a_un_reinicio(tmp_path):
     job = transcripcion(store, "loan.mp3", "ana")
     store.update(job, cargado=True)
     assert pending.list_pending(JobStore(tmp_path / "jobs").all_jobs()) == []
+
+
+# ------------------------------------------------------------------ «escribe hoy»: ya se completa el envío de la semana (DF3-78)
+AVISO_HOY = "\n📬 Ya completa el envío de esta semana y aún no le ha salido: escribe hoy para mandarlo."
+
+
+@pytest.mark.parametrize("habil", [True, False])
+def test_al_completar_el_envio_de_la_semana_dice_que_escribas_hoy(api, conn, monkeypatch, habil):  # noqa: F811
+    monkeypatch.setattr(repo, "es_dia_de_envio", lambda dia: habil)  # False = domingo: no hay reparto
+    cliente(conn, n=10)
+    r = cargar(api, oraciones=txt(12)).json()
+    assert r["sale_hoy"] is habil and r["mensaje"].endswith(AVISO_HOY) is habil
+
+
+def test_no_dice_hoy_si_faltan_oraciones_o_ya_salio_el_de_la_semana(api, conn, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(repo, "es_dia_de_envio", lambda dia: True)
+    cid = cliente(conn, n=10)
+    r = cargar(api, oraciones=txt(9)).json()
+    assert r["sale_hoy"] is False and "📬" not in r["mensaje"]
+    assert cargar(api, oraciones=txt(1, pref="Otra")).json()["sale_hoy"] is True  # 9 + 1 ya son 10
+    lote = repo.siguiente_lote(conn, cid, reparto=True)
+    repo.marcar_enviado(conn, lote.codigo, lote.numero_lote)
+    r = cargar(api, oraciones=txt(30, pref="Mas")).json()
+    assert r["sale_hoy"] is False and "📬" not in r["mensaje"]
+
+
+def test_la_clase_no_dice_hoy(api, conn, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(repo, "es_dia_de_envio", lambda dia: True)
+    r = cargar(api, pie="cargar clase", oraciones=txt(80)).json()
+    assert r["sale_hoy"] is False and "📬" not in r["mensaje"]
