@@ -27,6 +27,7 @@ for _noisy in ("httpx", "httpcore"):
 
 API_BASE = "https://api.telegram.org"
 TIMEOUT_S = 15.0
+UPLOAD_TIMEOUT_S = 180.0  # subir un archivo tarda mas que preguntar
 LIMIT = 100  # actualizaciones que se piden por llamada (el valor por defecto de Telegram)
 MAX_DOCUMENT_BYTES = 2 * 1024 * 1024  # tope del .txt de oraciones (5-defaults). Telegram deja bajar hasta 20 MB a un bot.
 MAX_FILE_NAME_CHARS = 200
@@ -101,6 +102,22 @@ class TelegramClient:
         if not isinstance(result, dict):
             raise TelegramError("Telegram respondio sin los datos del archivo.")
         return result
+
+    def _post(self, method: str, **kwargs) -> None:
+        try:
+            response = self._http.post(f"/bot{self._token}/{method}", **kwargs)
+        except httpx.HTTPError as exc:
+            raise TelegramError(f"No se pudo conectar con Telegram ({type(exc).__name__}).") from None
+        self._body(response)
+
+    def send_message(self, chat_id: int, text: str) -> None:
+        self._post("sendMessage", data={"chat_id": str(chat_id), "text": text})
+
+    def send_document(self, chat_id: int, file_name: str, data: bytes, caption: str) -> None:
+        """Manda un archivo sin sonido (se usa para las copias de la base)."""
+        self._post("sendDocument", timeout=UPLOAD_TIMEOUT_S,
+                   data={"chat_id": str(chat_id), "caption": caption, "disable_notification": "true"},
+                   files={"document": (file_name, data, "application/octet-stream")})
 
     def download_file(self, file_path: str, max_bytes: int) -> bytes:
         """Baja el archivo de `file_path` (el que devolvio getFile) y corta si pasa de `max_bytes`."""

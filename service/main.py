@@ -3,6 +3,7 @@
 Arrancar (desde la raiz del proyecto):
     uv run uvicorn service.main:app --host 127.0.0.1 --port 8000
 Documentacion interactiva: http://127.0.0.1:8000/docs
+Con BACKUP_PASSPHRASE en .env, ademas respalda la base sola cuando termina de procesar (ver service/respaldo.py).
 
 Endpoints:
     GET  /health                 abierto, no toca la GPU
@@ -46,8 +47,21 @@ from starlette.datastructures import UploadFile
 
 from anki_pipeline.decks import resolve_deck
 from anki_pipeline.prompt import build_prompt
-from service import antivirus, contenido, db, inbox, links, negocio, pedidos, pending, pipeline, settings, telegram
-from service.jobs import FAILED, SUCCEEDED, Job, JobStore
+from service import (
+    antivirus,
+    contenido,
+    db,
+    inbox,
+    links,
+    negocio,
+    pedidos,
+    pending,
+    pipeline,
+    respaldo,
+    settings,
+    telegram,
+)
+from service.jobs import FAILED, QUEUED, RUNNING, SUCCEEDED, Job, JobStore
 from service.security import require_api_key
 from service.settings import ConfigError
 from service.worker import Runner, Worker
@@ -217,13 +231,29 @@ def _public(job: Job, store: JobStore) -> dict:
     return data
 
 
+def _start_backups(store: JobStore,
+                   connect: Callable[[], AbstractContextManager[psycopg.Connection]]) -> respaldo.Vigilante | None:
+    """Arranca el vigilante de respaldos. Sin BACKUP_PASSPHRASE el servicio funciona igual, pero lo avisa."""
+    try:
+        cfg = respaldo.leer_config()
+    except ConfigError as exc:
+        logging.getLogger("anki.service").warning("respaldo: apagado. %s", exc)
+        return None
+    vigilante = respaldo.Vigilante(
+        cfg, ocupado=lambda: any(job.status in (QUEUED, RUNNING) for job in store.all_jobs()), conectar=connect)
+    vigilante.iniciar()
+    return vigilante
+
+
 def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None = None,
                start_worker: bool = True,
                telegram_client: Callable[[str], telegram.TelegramClient] | None = None,
-               db_connect: Callable[[], AbstractContextManager[psycopg.Connection]] | None = None) -> FastAPI:
+               db_connect: Callable[[], AbstractContextManager[psycopg.Connection]] | None = None,
+               backups: bool = False) -> FastAPI:
     """Fabrica de la app. Los argumentos existen para poder probarla con un store y un runner falsos.
 
     `db_connect` abre una conexion corta a Postgres (DF3-26); por defecto `service.db.connect`.
+    `backups` enciende el respaldo automatico de la base (DF3-81): solo lo hace la app real, nunca las pruebas.
     """
     connect = db_connect or db.connect
 
@@ -235,7 +265,10 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
                                                               "descargar": pipeline.descargar_runner})
         if start_worker:
             app.state.worker.start()
+        vigilante = _start_backups(app.state.store, connect) if backups else None
         yield
+        if vigilante is not None:
+            vigilante.detener()
         app.state.worker.stop()
 
     app = FastAPI(title="Anki Pipeline Service", version="0.2.0", lifespan=lifespan)
@@ -509,4 +542,4 @@ def _setup_logging() -> None:
 
 _setup_logging()
 settings.load_env()
-app = create_app()
+app = create_app(backups=True)
