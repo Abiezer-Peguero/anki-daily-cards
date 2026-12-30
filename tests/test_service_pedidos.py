@@ -168,6 +168,20 @@ def test_si_la_descarga_fallo_el_mismo_enlace_se_reintenta(api, conn):  # noqa: 
     assert [(f["deck_alias"], f["trabajo"]) for f in contenidos(conn)] == [("blogs", b["job_id"])]
 
 
+def test_el_mismo_video_en_otra_forma_tampoco_entra_dos_veces(api, conn):  # noqa: F811
+    cliente(conn)
+    assert pedir(api, url="https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30").status_code == 202
+    assert contenidos(conn)[0]["enlace"] == "https://youtu.be/dQw4w9WgXcQ"
+    assert pedir(api, url="https://youtu.be/dQw4w9WgXcQ?si=x").status_code == 409
+
+
+def test_el_fallo_trae_la_linea_para_reenviarlo(api, conn):  # noqa: F811
+    cliente(conn)
+    a = pedir(api).json()
+    almacen(api).update(a["job_id"], status=FAILED, error="No se pudo descargar.")
+    assert turno(api)[0]["mensaje"].endswith(f"manda al bot:\n{URL} cristofer podcast 100")
+
+
 def test_descartar_quita_la_peticion_y_deja_pasar_la_siguiente(api, conn):  # noqa: F811
     cliente(conn)
     a = pedir(api).json()

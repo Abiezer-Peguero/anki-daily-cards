@@ -14,13 +14,14 @@ import re
 import socket
 import unicodedata
 from typing import Callable
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 MAX_URL_CHARS = 2048
 # Largo maximo de '<cliente>__<titulo>' (sin extension). Telegram cambio el nombre de un .txt de 74 caracteres que mando el bot
 # (junto los '__' y quito '-_', y lo corto); uno de 18 llego intacto (2026-12-13). El limite exacto no se conoce: 40 deja margen.
 MAX_STEM_CHARS = 40
 MIN_TITLE_CHARS = 10  # aunque el cliente sea largo, del titulo entran al menos estos caracteres
+_ID_YOUTUBE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _LABEL_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
 _BLOCKED_SUFFIXES = (".localhost", ".local", ".internal", ".lan", ".home.arpa", ".localdomain", ".intranet", ".corp")
 
@@ -92,6 +93,25 @@ def validate_url(raw: str, *, resolve: bool = True, resolver: Callable | None = 
     if resolve:
         _check_public(host, resolver or socket.getaddrinfo)
     return url
+
+
+def youtube_corto(url: str) -> str | None:
+    """La forma corta `https://youtu.be/<id>` de un enlace a un VIDEO de YouTube, o None si no es uno."""
+    try:
+        partes = urlsplit(url)
+        host = (partes.hostname or "").lower()
+    except ValueError:
+        return None
+    ruta = [p for p in partes.path.split("/") if p]
+    candidato = None
+    if host == "youtu.be" and ruta:
+        candidato = ruta[0]
+    elif host == "youtube.com" or host.endswith(".youtube.com"):
+        if ruta[:1] == ["watch"]:
+            candidato = (parse_qs(partes.query).get("v") or [None])[0]
+        elif len(ruta) >= 2 and ruta[0] in ("shorts", "live", "embed"):
+            candidato = ruta[1]
+    return f"https://youtu.be/{candidato}" if candidato and _ID_YOUTUBE.match(candidato) else None
 
 
 def build_source_name(title: str | None, client_ref: str | None, suffix: str = ".mp3") -> str:

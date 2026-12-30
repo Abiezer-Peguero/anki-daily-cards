@@ -6,6 +6,7 @@
     uv run python -m scripts.db_prueba crear tu@correo.com dias=2   # prueba que termina en 2 dias: cae en la ventana del aviso de vencimiento (3 dias)
     uv run python -m scripts.db_prueba crear tu@correo.com vacio   # sin oraciones en cola: para probar peticiones por enlace
     uv run python -m scripts.db_prueba borrar    # borra los dos clientes de prueba y todo lo suyo (nunca toca a otros clientes)
+    uv run python -m scripts.db_prueba borrar2   # borra solo `prueba_lote2` y deja `prueba_lote` como esta
 
 Las cedulas de aqui son inventadas (001-0000000-1 y 001-0000000-2). Se guardan con la CEDULA_HMAC_KEY de tu .env si existe, para que
 `pago <cedula> <monto>` encuentre al cliente de prueba; si no existe, con una clave de prueba.
@@ -97,17 +98,20 @@ def main(argv: list[str]) -> int:
     dias_txt = next((a[5:] for a in extras if a.startswith("dias=")), None)
     resto = [a for a in extras if a != correo and a != "vacio" and not a.startswith("dias=")]
     ok = (
-        (comando == "borrar" and not extras)
+        (comando in ("borrar", "borrar2") and not extras)
         or (comando in ("crear", "crear2") and not resto and len([a for a in extras if "@" in a]) <= 1
             and len([a for a in extras if a.startswith("dias=")]) <= 1
             and (dias_txt is None or (dias_txt.isdigit() and 0 <= int(dias_txt) <= 60)))
     )
     if not ok:
-        print("Uso: uv run python -m scripts.db_prueba crear [correo] [dias=N] [vacio]|crear2 [correo] [dias=N] [vacio]|borrar   (N entre 0 y 60; por defecto 7)")
+        print("Uso: uv run python -m scripts.db_prueba crear [correo] [dias=N] [vacio]|crear2 [correo] [dias=N] [vacio]|borrar|borrar2   (N entre 0 y 60; por defecto 7)")
         return 2
     settings.load_env()
     if comando == "borrar":
         return borrar()
+    if comando == "borrar2":
+        _borrar_uno(CODIGO2)
+        return 0
     codigo, correo_por_defecto = (CODIGO, EMAIL) if comando == "crear" else (CODIGO2, EMAIL2)
     return crear(correo or correo_por_defecto, codigo, int(dias_txt) if dias_txt is not None else 7, "vacio" in extras)
 

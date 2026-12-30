@@ -6,12 +6,17 @@ POST /contenido/correo  {de, asunto, texto, html, adjuntos, automatico}
 n8n solo lee el correo y avisa: aqui se decide que se le dice al operador (`texto`), las lineas que puede copiar al bot
 (`comandos`) y el correo que le toca al cliente (`acuse`, o null): «Recibimos tu contenido», o la peticion del audio si el
 asunto nombra un mazo y solo trae un enlace que no es de un video de YouTube. Solo se atiende a un remitente que sea un
-cliente activo. No encola ni descarga nada: el operador manda la linea cuando quiera (etapa 4 lo automatizara).
+cliente activo.
+
+E4: si el asunto nombra un mazo y el periodo esta al dia, cada video de YouTube se pide solo (crea la peticion y encola
+la descarga), hasta `settings.MAX_LINKS_PER_DAY` al dia. Lo que no se pueda pedir solo sale como linea para el operador.
+Audio adjunto, .txt, Drive y clase siguen a mano. Repetir el correo no duplica nada: el mismo enlace no entra dos veces.
 El cuerpo del correo no se guarda ni se registra en logs.
 """
 from __future__ import annotations
 
 import html as html_lib
+import logging
 import os
 import re
 import unicodedata
@@ -19,19 +24,22 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
 
 import psycopg
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
 from anki_pipeline import config
-from service import repo, settings
+from service import antivirus, links, repo, settings
 from service.negocio import _base_o_503
+from service.pedidos import crear_peticion
 from service.security import require_api_key
 
+log = logging.getLogger("anki.service")
+
 ORACIONES = settings.CLIENT_SENTENCES  # E3: las que pide la linea (siempre es material de un cliente)
-MAX_COMANDOS = 5
+MAX_COMANDOS = 5           # lineas de enlace que se dan para copiar
+MAX_ENLACES_POR_CORREO = 10  # enlaces de un correo que se intentan pedir solos
 MAX_EXTRACTO = 600
 RECIBIDO = "recibido"   # correo que le toca al cliente
 PEDIR_AUDIO = "pedir_audio"
@@ -39,7 +47,6 @@ MAZO_CLASE = "aula"     # el contenido de clase no lo pide el cliente: solo se a
 HUECO_MAZO = "MAZO"     # el bot la rechaza tal cual, asi el operador tiene que cambiarla
 
 _URL = re.compile(r"""https?://[^\s<>"'()\[\]]+""", re.IGNORECASE)
-_ID_YOUTUBE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 _CEDULA = re.compile(r"(?<!\d)\d{3}[\s-]?\d{7}[\s-]?\d(?!\d)")
 _CORTE_CITA = re.compile(r"^(el .+ escribi[oó]:|on .+ wrote:|-{2,}\s*(mensaje original|original message|forwarded message).*)$",
                          re.IGNORECASE)
@@ -84,33 +91,15 @@ def texto_de_html(html: str) -> str:
     return html_lib.unescape("\n".join([plano, *hrefs])).strip()
 
 
-def _id_youtube(url: str) -> str | None:
-    try:
-        partes = urlsplit(url)
-        host = (partes.hostname or "").lower()
-    except ValueError:
-        return None
-    ruta = [p for p in partes.path.split("/") if p]
-    candidato = None
-    if host == "youtu.be" and ruta:
-        candidato = ruta[0]
-    elif host == "youtube.com" or host.endswith(".youtube.com"):
-        if ruta[:1] == ["watch"]:
-            candidato = (parse_qs(partes.query).get("v") or [None])[0]
-        elif len(ruta) >= 2 and ruta[0] in ("shorts", "live", "embed"):
-            candidato = ruta[1]
-    return candidato if candidato and _ID_YOUTUBE.match(candidato) else None
-
-
 def enlaces(texto: str) -> Enlaces:
     youtube: list[str] = []
     drive: list[str] = []
     otros: list[str] = []
     for url in _URL.findall(texto):
         url = url.rstrip(".,;:!?*_>")
-        video = _id_youtube(url)
+        video = links.youtube_corto(url)
         if video:
-            destino, valor = youtube, f"https://youtu.be/{video}"
+            destino, valor = youtube, video
         elif re.match(r"https?://(drive|docs)\.google\.com/", url, re.IGNORECASE):
             destino, valor = drive, url
         else:
@@ -154,8 +143,53 @@ def _mazos_para_elegir() -> str:
     return ", ".join(a for a in config.DECKS if a != MAZO_CLASE)
 
 
-def analizar(correo: CorreoRecibido, cliente: repo.ClienteDeContenido | None) -> tuple[str, list[str], str | None]:
-    """(texto para el operador, lineas para copiar, correo que le toca al cliente: RECIBIDO, PEDIR_AUDIO o None). Pura."""
+class NoPedido(Exception):
+    """Un enlace que no se pidio solo. Con `a_mano` se le da al operador la linea para pedirlo."""
+
+    def __init__(self, motivo: str, a_mano: bool = True):
+        super().__init__(motivo)
+        self.a_mano = a_mano
+
+
+Pedir = Callable[[str, str], int]  # (enlace, mazo) -> numero de la peticion creada; NoPedido si no la crea
+
+
+def _linea(url: str, codigo: str, mazo: str) -> str:
+    return f"{url} {codigo} {mazo} {ORACIONES}"
+
+
+def _pedir_solos(urls: list[str], codigo: str, mazo: str, pedir: Pedir) -> tuple[list[str], list[str]]:
+    """Pide cada video. Devuelve (frases para el operador, lineas para copiar: primero las de enlace, luego `descartar`)."""
+    frases: list[str] = []
+    a_mano: list[str] = []
+    descartes: list[str] = []
+    for url in urls[:MAX_ENLACES_POR_CORREO]:
+        try:
+            numero = pedir(url, mazo)
+        except NoPedido as exc:
+            if not exc.a_mano:
+                frases.append(f"↩️ {url}: {exc}")
+                continue
+            frases.append(f"✋ No pedí {url}: {exc}")
+            a_mano.append(_linea(url, codigo, mazo))
+        else:
+            frases.append(f"📥 Petición {numero} creada: {url}")
+            descartes.append(f"descartar {numero}")
+    if descartes:
+        frases.append("Transcribiendo: el .txt te llega aquí cuando le toque. Si alguna no la vas a procesar, manda su «descartar».")
+    if a_mano:
+        frases.append("Lo que no pedí, pídelo con su línea de abajo (una por mensaje).")
+    if len(urls) > MAX_ENLACES_POR_CORREO:
+        frases.append(f"Trae {len(urls)} enlaces: revisé {MAX_ENLACES_POR_CORREO}; los demás están en el buzón.")
+    return frases, a_mano[:MAX_COMANDOS] + descartes
+
+
+def analizar(
+    correo: CorreoRecibido, cliente: repo.ClienteDeContenido | None, pedir: Pedir | None = None
+) -> tuple[str, list[str], str | None]:
+    """(texto para el operador, lineas para copiar, correo que le toca al cliente: RECIBIDO, PEDIR_AUDIO o None).
+
+    Sin `pedir` no toca nada; con `pedir` (E4) los videos se piden solos si hay mazo y el periodo esta al dia."""
     asunto = tapar_cedulas(correo.asunto.strip())[:150] or "(sin asunto)"
     remitente = correo.de.strip()[:120] or "alguien"
     if cliente is None:
@@ -187,8 +221,12 @@ def analizar(correo: CorreoRecibido, cliente: repo.ClienteDeContenido | None) ->
     elif hallados.youtube or audios or hallados.drive:
         partes.append(f"No reconocí el mazo en el asunto: cambia {HUECO_MAZO} por uno de: {_mazos_para_elegir()}.")
 
-    if hallados.youtube:
-        comandos += [f"{u} {cliente.codigo} {elegido} {ORACIONES}" for u in hallados.youtube[:MAX_COMANDOS]]
+    if hallados.youtube and pedir and mazo and not cliente.periodo_vencido:
+        frases, lineas = _pedir_solos(hallados.youtube, cliente.codigo, mazo, pedir)
+        partes += frases
+        comandos += lineas
+    elif hallados.youtube:
+        comandos += [_linea(u, cliente.codigo, elegido) for u in hallados.youtube[:MAX_COMANDOS]]
         partes.append("Para pedirlo, manda al bot la línea de abajo (una por mensaje).")
         if len(hallados.youtube) > MAX_COMANDOS:
             partes.append(f"Trae {len(hallados.youtube)} enlaces: te paso {MAX_COMANDOS}; los demás están en el buzón.")
@@ -227,13 +265,31 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
     router = APIRouter(prefix="/contenido", dependencies=[Depends(require_api_key)])
 
     @router.post("/correo")
-    def correo_recibido(cuerpo: CorreoRecibido) -> dict[str, Any]:
-        """Solo lectura: se puede repetir sin efectos."""
+    def correo_recibido(cuerpo: CorreoRecibido, request: Request) -> dict[str, Any]:
+        """Avisa del correo y, si se puede, pide solos sus videos (E4). Repetirlo no duplica peticiones."""
         with _base_o_503(), connect() as conn:
             cliente = repo.cliente_de_contenido(conn, cuerpo.de)
-            texto, comandos, toca = analizar(cuerpo, cliente)
-            acuse = None
-            if toca and cliente is not None:
+
+        def pedir(url: str, mazo: str) -> int:
+            try:
+                nueva = crear_peticion(
+                    connect, request.app.state.store, request.app.state.worker, enlace=url, cliente=cliente.codigo,
+                    deck=mazo, n_sentences=ORACIONES, limite_diario=settings.MAX_LINKS_PER_DAY)
+            except repo.PedidoRepetido as exc:
+                raise NoPedido(str(exc), a_mano=False) from exc
+            except (repo.LimiteDiario, links.LinkError, antivirus.AntivirusError, ValueError) as exc:
+                raise NoPedido(str(exc)) from exc
+            except HTTPException as exc:
+                raise NoPedido(str(exc.detail)) from exc
+            except Exception as exc:  # el correo ya quedo leido: el aviso no se puede perder
+                log.warning("correo de cliente: no pude crear una peticion (%s)", type(exc).__name__)
+                raise NoPedido("error inesperado; mira la terminal del servicio.") from exc
+            return nueva.pedido.pedido_id
+
+        texto, comandos, toca = analizar(cuerpo, cliente, pedir if cliente else None)
+        acuse = None
+        if toca and cliente is not None:
+            with _base_o_503(), connect() as conn:
                 soporte = repo.correo_soporte(conn)
                 if toca == PEDIR_AUDIO:
                     asunto, clave = "contenido_audio_asunto", "contenido_audio_cuerpo"

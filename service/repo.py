@@ -413,6 +413,10 @@ class ClienteNoActivo(Exception):
     """DF3-16: solo se atienden peticiones de clientes activos."""
 
 
+class LimiteDiario(Exception):
+    """El cliente ya llego a sus enlaces del dia (solo frena lo que se pide solo, E4)."""
+
+
 @dataclass(frozen=True)
 class Pedido:
     pedido_id: int
@@ -421,6 +425,7 @@ class Pedido:
     deck_alias: str
     trabajo: str | None
     periodo_vencido: bool = False
+    enlace: str | None = None
 
 
 def _pedido_pendiente(conn: psycopg.Connection[Any], pedido_id: int, cliente_id: int | None = None) -> dict[str, Any] | None:
@@ -436,12 +441,14 @@ def _pedido_pendiente(conn: psycopg.Connection[Any], pedido_id: int, cliente_id:
 
 def crear_pedido(
     conn: psycopg.Connection[Any], *, codigo: str, enlace: str, deck_alias: str,
-    reintentable: Callable[[str | None], bool],
+    reintentable: Callable[[str | None], bool], limite_diario: int | None = None,
 ) -> Pedido:
     """Deja el enlace de un cliente en su cola, sin oraciones (estado 'en_cola').
 
     El mismo enlace del mismo cliente se rechaza (PedidoRepetido), salvo que `reintentable(job_id)` diga que su
     descarga fallo: entonces se usa la misma peticion. Lanza ClienteNoExiste o ClienteNoActivo.
+    Con `limite_diario` (E4) no entra un enlace nuevo si hoy ya entraron esos (LimiteDiario); cuentan todos los
+    de hoy, tambien los que pidio el operador y los descartados.
     """
     cli = conn.execute(
         "SELECT id, codigo, nombre, estado FROM clientes WHERE codigo = %s FOR UPDATE", (codigo.strip().lower(),)
@@ -455,6 +462,8 @@ def crear_pedido(
         "AND estado <> 'descartado' ORDER BY id LIMIT 1", (cli["id"], enlace)
     ).fetchone()
     if previa is None:
+        if limite_diario is not None and _enlaces_de_hoy(conn, cli["id"]) >= limite_diario:
+            raise LimiteDiario(f"Ya lleva {limite_diario} enlaces hoy.")
         pedido_id = crear_contenido(
             conn, cliente_id=cli["id"], titulo=enlace[:200], origen="enlace", enlace=enlace, deck_alias=deck_alias)
     elif previa["estado"] == "en_cola" and reintentable(previa["trabajo"]):
@@ -463,7 +472,16 @@ def crear_pedido(
     else:
         raise PedidoRepetido(f"Ese enlace ya lo pidió {cli['nombre']} ({cli['codigo']}): petición {previa['id']}.")
     vencido = not esta_cubierto(_vence_el(conn, cli["id"]), _hoy(conn))
-    return Pedido(pedido_id, cli["codigo"], cli["nombre"], deck_alias, None, vencido)
+    return Pedido(pedido_id, cli["codigo"], cli["nombre"], deck_alias, None, vencido, enlace)
+
+
+def _enlaces_de_hoy(conn: psycopg.Connection[Any], cliente_id: int) -> int:
+    """Peticiones por enlace que entraron hoy (dia del negocio) para ese cliente."""
+    return conn.execute(
+        "SELECT count(*) AS n FROM contenidos WHERE cliente_id = %s AND origen = 'enlace' "
+        "AND (recibido_en AT TIME ZONE %s)::date = (now() AT TIME ZONE %s)::date",
+        (cliente_id, ZONA_NEGOCIO, ZONA_NEGOCIO),
+    ).fetchone()["n"]
 
 
 def guardar_trabajo_pedido(conn: psycopg.Connection[Any], pedido_id: int, job_id: str) -> None:
@@ -508,7 +526,7 @@ def _mazos(conn: psycopg.Connection[Any], cliente_id: int) -> list[_Mazo]:
         if c["total"] and c["entregadas"] < c["total"]:
             de(c["deck_alias"], (c["recibido_en"], c["id"])).pendientes.append((c["id"], c["entregadas"], c["total"]))
     for p in conn.execute(
-        "SELECT id, deck_alias, estado, trabajo, recibido_en FROM contenidos WHERE cliente_id = %s AND origen = 'enlace' "
+        "SELECT id, deck_alias, estado, trabajo, recibido_en, enlace FROM contenidos WHERE cliente_id = %s AND origen = 'enlace' "
         "AND estado IN ('en_cola', 'procesando') ORDER BY recibido_en, id", (cliente_id,)):
         de(p["deck_alias"], (p["recibido_en"], p["id"])).pedidos.append(p)
     actual = _mazo_en_curso(conn, cliente_id)
@@ -542,16 +560,18 @@ def pedidos_en_turno(conn: psycopg.Connection[Any]) -> list[Pedido]:
     for cli in filas:
         p = _pedido_en_turno(conn, cli["id"], cli["oraciones_por_lote"])
         if p is not None and p["trabajo"] is not None:
-            salida.append((p["recibido_en"], p["id"], Pedido(p["id"], cli["codigo"], cli["nombre"], p["deck_alias"], p["trabajo"])))
+            salida.append((p["recibido_en"], p["id"], Pedido(
+                p["id"], cli["codigo"], cli["nombre"], p["deck_alias"], p["trabajo"], enlace=p["enlace"])))
     return [s[2] for s in sorted(salida, key=lambda s: s[:2])]
 
 
 def pedidos_en_cola(conn: psycopg.Connection[Any]) -> list[Pedido]:
     """Todas las peticiones con descarga que aun no se entregan al operador, les toque o no."""
     filas = conn.execute(
-        "SELECT c.id, c.deck_alias, c.trabajo, cl.codigo, cl.nombre FROM contenidos c JOIN clientes cl ON cl.id = c.cliente_id "
+        "SELECT c.id, c.deck_alias, c.trabajo, c.enlace, cl.codigo, cl.nombre FROM contenidos c "
+        "JOIN clientes cl ON cl.id = c.cliente_id "
         "WHERE c.origen = 'enlace' AND c.estado = 'en_cola' AND c.trabajo IS NOT NULL ORDER BY c.recibido_en, c.id").fetchall()
-    return [Pedido(f["id"], f["codigo"], f["nombre"], f["deck_alias"], f["trabajo"]) for f in filas]
+    return [Pedido(f["id"], f["codigo"], f["nombre"], f["deck_alias"], f["trabajo"], enlace=f["enlace"]) for f in filas]
 
 
 def marcar_pedido_entregado(conn: psycopg.Connection[Any], pedido_id: int, titulo: str | None = None) -> None:

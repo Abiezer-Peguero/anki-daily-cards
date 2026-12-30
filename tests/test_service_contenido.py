@@ -1,13 +1,31 @@
-"""Contenido que un cliente manda por correo (Fase 4, etapa 3b; DF3-73)."""
+"""Contenido que un cliente manda por correo (Fase 4, DF3-73; E4: los videos se piden solos).
+
+No descarga nada: el trabajador no arranca y no se consulta el DNS.
+"""
 import pytest
 
-from service import contenido, repo
+from service import antivirus, contenido, links, repo
 from service.contenido import cuerpo_propio, enlaces, mazo_del_asunto, tapar_cedulas, texto_de_html
+from service.jobs import FAILED
 from tests.test_service_negocio_api import HEADERS, api, api_key, make_client  # noqa: F401  (fixtures)
 from tests.test_service_repo import cliente, conn, contenido as crear_contenido, test_db  # noqa: F401
 
 CORREO = "cristofer@example.com"
 VIDEO = "https://youtu.be/dQw4w9WgXcQ"
+
+
+@pytest.fixture(autouse=True)
+def sin_red(monkeypatch):
+    monkeypatch.setattr(links, "_check_public", lambda host, resolver: None)
+    monkeypatch.setattr(antivirus, "ensure_ready", lambda: None)
+
+
+def filas(conn):  # noqa: F811
+    return conn.execute("SELECT * FROM contenidos WHERE origen = 'enlace' ORDER BY id").fetchall()
+
+
+def videos(letras):
+    return " ".join(f"https://youtu.be/{letra * 11}" for letra in letras)
 
 
 def mandar(api, asunto="Movies", texto=f"Hola, mi video {VIDEO}", de=CORREO, headers=HEADERS, **mas):  # noqa: F811
@@ -86,7 +104,7 @@ def test_un_enlace_que_no_es_video_de_youtube_le_pide_el_audio(api, conn, url): 
 def test_un_enlace_de_firma_junto_a_un_video_no_pide_audio(api, conn):  # noqa: F811
     cliente(conn)
     r = datos(api, texto=f"{VIDEO}\n\nhttps://www.instagram.com/yo")
-    assert r["comandos"] == [f"{VIDEO} cristofer movies 100"]
+    assert r["comandos"] == [f"descartar {filas(conn)[0]['id']}"]
     assert r["acuse"]["asunto"] == "Recibimos tu contenido"
 
 
@@ -94,11 +112,18 @@ def test_pide_la_api_key(api):  # noqa: F811
     assert mandar(api, headers={}).status_code == 401
 
 
-def test_un_enlace_da_la_linea_para_el_bot_y_acusa_recibo(api, conn):  # noqa: F811
-    cliente(conn)
-    r = datos(api, de="  Cristofer@Example.com ")
-    assert r["comandos"] == [f"{VIDEO} cristofer movies 100"]
+def test_un_video_se_pide_solo_y_acusa_recibo(api, conn):  # noqa: F811
+    cid = cliente(conn)
+    r = datos(api, de="  Cristofer@Example.com ", texto="mira https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL1")
+    fila = filas(conn)[0]
+    n = fila["id"]
+    assert (fila["cliente_id"], fila["estado"], fila["enlace"], fila["deck_alias"]) == (cid, "en_cola", VIDEO, "movies")
+    job = api.app.state.store.get(fila["trabajo"])
+    assert (job.kind, job.client_ref, job.deck, job.n_sentences) == ("descargar", "cristofer", "movies", 100)
+    assert r["comandos"] == [f"descartar {n}"]
     assert r["texto"].startswith("📨 Contenido de Cliente cristofer (cristofer): «Movies».\nMazo: Movies.")
+    assert f"📥 Petición {n} creada: {VIDEO}" in r["texto"] and "Transcribiendo" in r["texto"]
+    assert "Para pedirlo" not in r["texto"]
     assert r["acuse"]["email"] == CORREO
     assert r["acuse"]["asunto"] == "Recibimos tu contenido"
     assert r["acuse"]["texto"] == "Hola Cliente cristofer. Recibimos tu contenido: con él prepararemos tus próximas tarjetas."
@@ -128,12 +153,75 @@ def test_sin_mazo_reconocible_la_linea_lleva_un_hueco(api, conn):  # noqa: F811
     assert "aula" not in r["texto"]
 
 
-def test_varios_enlaces_dan_una_linea_cada_uno_hasta_cinco(api, conn):  # noqa: F811
+def test_se_piden_solos_cinco_al_dia_y_los_demas_salen_como_linea(api, conn):  # noqa: F811
     cliente(conn)
-    texto = " ".join(f"https://youtu.be/{letra * 11}" for letra in "ABCDEFG")
-    r = datos(api, texto=texto)
-    assert len(r["comandos"]) == 5
-    assert "Trae 7 enlaces" in r["texto"]
+    r = datos(api, texto=videos("ABCDEFG"))
+    ids = [f["id"] for f in filas(conn)]
+    assert len(ids) == 5
+    assert r["comandos"] == [f"https://youtu.be/{letra * 11} cristofer movies 100" for letra in "FG"] + [
+        f"descartar {i}" for i in ids]
+    assert "Ya lleva 5 enlaces hoy." in r["texto"]
+
+
+def test_en_los_cinco_del_dia_cuentan_los_del_operador_y_los_de_ayer_no(api, conn):  # noqa: F811
+    cliente(conn)
+    pedir = lambda letra: api.post("/pedidos", headers=HEADERS,  # noqa: E731
+                                   json={"url": videos(letra), "cliente": "cristofer", "deck": "movies"})
+    for letra in "ABCD":
+        assert pedir(letra).status_code == 202
+    r = datos(api, texto=videos("EF"))
+    assert len(filas(conn)) == 5
+    assert r["comandos"][0] == f"{videos('F')} cristofer movies 100"
+    assert pedir("F").status_code == 202  # la linea manual nunca se frena
+    conn.execute("UPDATE contenidos SET recibido_en = now() - interval '1 day'")
+    datos(api, texto=videos("G"))
+    assert len(filas(conn)) == 7
+
+
+def test_el_mismo_correo_dos_veces_no_duplica(api, conn):  # noqa: F811
+    cliente(conn)
+    datos(api)
+    n = filas(conn)[0]["id"]
+    r = datos(api, texto="https://youtube.com/shorts/dQw4w9WgXcQ")
+    assert len(filas(conn)) == 1 and r["comandos"] == []
+    assert f"petición {n}" in r["texto"] and r["acuse"] is not None
+
+
+def test_una_descarga_fallida_se_reintenta_con_otro_correo_sin_gastar_cupo(api, conn):  # noqa: F811
+    cliente(conn)
+    datos(api, texto=videos("ABCDE"))
+    primera = filas(conn)[0]
+    api.app.state.store.update(primera["trabajo"], status=FAILED, error="x")
+    r = datos(api, texto=videos("A"))
+    assert r["comandos"] == [f"descartar {primera['id']}"]
+    assert len(filas(conn)) == 5 and filas(conn)[0]["trabajo"] != primera["trabajo"]
+
+
+def test_mas_de_diez_enlaces_revisa_diez_y_da_cinco_lineas(api, conn):  # noqa: F811
+    cliente(conn)
+    r = datos(api, texto=videos("ABCDEFGHIJKL"))
+    assert len([c for c in r["comandos"] if not c.startswith("descartar")]) == 5
+    assert "Trae 12 enlaces: revisé 10" in r["texto"]
+
+
+@pytest.mark.parametrize("falla", ["dominio", "antivirus", "inesperado"])
+def test_si_no_se_puede_crear_da_la_linea_con_el_motivo(api, conn, monkeypatch, falla):  # noqa: F811
+    cliente(conn)
+
+    def romper(*_args, **_kwargs):
+        if falla == "dominio":
+            raise links.LinkError("No se pudo resolver el dominio.")
+        if falla == "antivirus":
+            raise antivirus.AntivirusError("Antivirus sin configurar.")
+        raise RuntimeError("secreto")
+
+    destino = (links, "_check_public") if falla == "dominio" else (antivirus, "ensure_ready")
+    monkeypatch.setattr(*destino, romper)
+    r = datos(api)
+    assert r["comandos"] == [f"{VIDEO} cristofer movies 100"]
+    assert f"No pedí {VIDEO}" in r["texto"] and "secreto" not in r["texto"]
+    assert filas(conn) == [] and api.app.state.store.all_jobs() == []
+    assert r["acuse"] is not None
 
 
 def test_un_audio_adjunto_dice_como_guardarlo(api, conn):  # noqa: F811
@@ -191,7 +279,8 @@ def test_un_cliente_no_activo_no_se_atiende(api, conn, estado):  # noqa: F811
 def test_con_periodo_vencido_avisa(api, conn):  # noqa: F811
     cliente(conn, prueba=None)
     r = datos(api)
-    assert "período vencido" in r["texto"] and r["comandos"]
+    assert "período vencido" in r["texto"] and r["comandos"] == [f"{VIDEO} cristofer movies 100"]
+    assert filas(conn) == []
 
 
 def test_una_respuesta_automatica_nunca_se_contesta(api, conn):  # noqa: F811
@@ -200,10 +289,14 @@ def test_una_respuesta_automatica_nunca_se_contesta(api, conn):  # noqa: F811
     assert datos(api, automatico=True, de="mailer-daemon@googlemail.com")["texto"].startswith("📭 Aviso automático o rebote")
 
 
-def test_no_guarda_nada(api, conn):  # noqa: F811
+@pytest.mark.parametrize("correo", [
+    {"asunto": "mi video"}, {"asunto": "Movies o Podcast"}, {"asunto": "clase"}, {"automatico": True},
+    {"de": "nadie@example.com"},
+])
+def test_sin_mazo_claro_o_sin_cliente_no_guarda_nada(api, conn, correo):  # noqa: F811
     cliente(conn)
-    datos(api)
-    assert conn.execute("SELECT count(*) AS n FROM contenidos").fetchone()["n"] == 0
+    datos(api, **correo)
+    assert filas(conn) == [] and api.app.state.store.all_jobs() == []
 
 
 def test_la_linea_la_acepta_el_formato_del_bot():

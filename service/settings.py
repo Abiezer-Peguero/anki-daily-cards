@@ -25,6 +25,8 @@ DEFAULT_DECK = "aula"
 DEFAULT_SENTENCES = 10
 # E3: el material de un cliente pide hasta 100 (una sola llamada al modelo llena varias semanas).
 CLIENT_SENTENCES = 100
+# E4: enlaces que se piden solos por cliente y por dia (lo que promete la bienvenida, DF3-75).
+MAX_LINKS_PER_DAY = 5
 
 
 def load_env() -> None:
