@@ -86,7 +86,7 @@ def test_un_enlace_que_no_es_video_de_youtube_le_pide_el_audio(api, conn, url): 
 def test_un_enlace_de_firma_junto_a_un_video_no_pide_audio(api, conn):  # noqa: F811
     cliente(conn)
     r = datos(api, texto=f"{VIDEO}\n\nhttps://www.instagram.com/yo")
-    assert r["comandos"] == [f"{VIDEO} cristofer movies 10"]
+    assert r["comandos"] == [f"{VIDEO} cristofer movies 100"]
     assert r["acuse"]["asunto"] == "Recibimos tu contenido"
 
 
@@ -97,7 +97,7 @@ def test_pide_la_api_key(api):  # noqa: F811
 def test_un_enlace_da_la_linea_para_el_bot_y_acusa_recibo(api, conn):  # noqa: F811
     cliente(conn)
     r = datos(api, de="  Cristofer@Example.com ")
-    assert r["comandos"] == [f"{VIDEO} cristofer movies 10"]
+    assert r["comandos"] == [f"{VIDEO} cristofer movies 100"]
     assert r["texto"].startswith("📨 Contenido de Cliente cristofer (cristofer): «Movies».\nMazo: Movies.")
     assert r["acuse"]["email"] == CORREO
     assert r["acuse"]["asunto"] == "Recibimos tu contenido"
@@ -123,7 +123,7 @@ def test_el_contenido_de_clase_no_cuenta_como_cola(api, conn):  # noqa: F811
 def test_sin_mazo_reconocible_la_linea_lleva_un_hueco(api, conn):  # noqa: F811
     cliente(conn)
     r = datos(api, asunto="mi video")
-    assert r["comandos"] == [f"{VIDEO} cristofer MAZO 10"]
+    assert r["comandos"] == [f"{VIDEO} cristofer MAZO 100"]
     assert "cambia MAZO por uno de: blogs, podcast, movies" in r["texto"]
     assert "aula" not in r["texto"]
 
@@ -139,7 +139,7 @@ def test_varios_enlaces_dan_una_linea_cada_uno_hasta_cinco(api, conn):  # noqa: 
 def test_un_audio_adjunto_dice_como_guardarlo(api, conn):  # noqa: F811
     cliente(conn)
     r = datos(api, texto="", adjuntos=["Grabación.M4A"], asunto="Podcast")
-    assert r["comandos"] == ["cristofer__audio.m4a podcast 10"]
+    assert r["comandos"] == ["cristofer__audio.m4a podcast 100"]
     assert "data\\inbox" in r["texto"]
     assert r["acuse"] is not None
 
@@ -209,4 +209,4 @@ def test_no_guarda_nada(api, conn):  # noqa: F811
 def test_la_linea_la_acepta_el_formato_del_bot():
     linea = contenido.analizar(contenido.CorreoRecibido(de=CORREO, asunto="Movies", texto=VIDEO),
                                repo.ClienteDeContenido("cristofer", "C", CORREO, "activo", False, False))[1][0]
-    assert linea.split(" ") == [VIDEO, "cristofer", "movies", "10"]
+    assert linea.split(" ") == [VIDEO, "cristofer", "movies", "100"]

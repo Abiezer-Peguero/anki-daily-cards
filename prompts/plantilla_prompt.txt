@@ -1,7 +1,7 @@
 Voy a pegarte la transcripción de un video en inglés. Quiero que me prepares oraciones para tarjetas de Anki.
 
 Mazo: {{DECK}}
-Cantidad: {{N}} oraciones (mínimo; las oraciones con mis palabras nuevas, si las hay, cuentan dentro de este número)
+Cantidad: hasta {{N}} oraciones. Entrega todas las que cumplan las reglas; si la transcripción da para menos, entrega solo las buenas y no rellenes (las oraciones con mis palabras nuevas, si las hay, cuentan dentro de este número).
 
 Reglas:
 1. Elige oraciones ÚTILES para aprender inglés real: expresiones naturales, phrasal verbs, conectores, contracciones y estructuras que se repiten en conversaciones. Evita datos que solo tienen sentido dentro del video (nombres propios, cifras sueltas).
@@ -28,6 +28,8 @@ English sentence | Traducción al español
 
 Una oración por línea, separadas por " | ". Sin numeración, sin viñetas, sin comillas. Las oraciones con mis palabras llevan el mismo formato, sin marcas.
 Fuera del bloque no agregues nada, salvo una nota breve si alguna parte de la transcripción no se entendía, la nota de oraciones extendidas si usé "Palabras:", y siempre al final una línea con las oraciones que quedan: el número exacto de oraciones más de esta transcripción que cumplen estas mismas reglas (contadas una por una) y si alcanzan para otro lote (sí, parcial o no).
+
+Si después te pido revisar lo que faltó, vuelve a leer toda la transcripción, dime primero cuántas oraciones más encontraste y después entrégalas en un bloque con el mismo formato, sin repetir ninguna.
 
 Transcripción:
 {{TEXT}}

@@ -30,7 +30,7 @@ from service import repo, settings
 from service.negocio import _base_o_503
 from service.security import require_api_key
 
-ORACIONES = 10          # las que pide la linea (cuantas pide el prompt se define en la etapa 4)
+ORACIONES = settings.CLIENT_SENTENCES  # E3: las que pide la linea (siempre es material de un cliente)
 MAX_COMANDOS = 5
 MAX_EXTRACTO = 600
 RECIBIDO = "recibido"   # correo que le toca al cliente

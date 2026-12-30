@@ -93,7 +93,8 @@ class ArmarRequest(BaseModel):
 
 _DECK_DESC = ("Opcional: alias del mazo para el que se van a preparar las oraciones (ver config.DECKS). Se valida al pedir el "
               f"trabajo y se usa en el prompt de arranque (por defecto '{settings.DEFAULT_DECK}')")
-_COUNT_DESC = f"Opcional: cuantas oraciones pedir en el prompt de arranque (por defecto {settings.DEFAULT_SENTENCES})"
+_COUNT_DESC = ("Opcional: cuantas oraciones pedir en el prompt de arranque (por defecto "
+               f"{settings.CLIENT_SENTENCES} si el trabajo tiene cliente y {settings.DEFAULT_SENTENCES} si no)")
 
 
 def _deck_alias(deck: str | None) -> str | None:
@@ -469,7 +470,8 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
     def job_prompt(job_id: str, request: Request) -> Response:
         """El prompt de arranque listo para pegar en el modelo: la plantilla con el mazo, la cantidad y la transcripcion.
 
-        Usa el mazo y la cantidad con que se pidio la transcripcion (por defecto aula y 10). Solo para transcripciones
+        Usa el mazo y la cantidad con que se pidio la transcripcion (por defecto aula; 100 con cliente y 10
+        sin cliente). Solo para transcripciones
         terminadas (subidas, por nombre o por enlace).
         """
         st: JobStore = request.app.state.store
@@ -483,8 +485,9 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         path = st.job_dir(job_id) / job.result_file
         if not path.is_file():
             raise HTTPException(status_code=404, detail="La transcripcion ya no existe.")
+        por_defecto = settings.CLIENT_SENTENCES if job.client_ref else settings.DEFAULT_SENTENCES
         try:
-            text = build_prompt(job.deck or settings.DEFAULT_DECK, job.n_sentences or settings.DEFAULT_SENTENCES,
+            text = build_prompt(job.deck or settings.DEFAULT_DECK, job.n_sentences or por_defecto,
                                 path.read_text(encoding="utf-8"))
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=500, detail=f"No se pudo armar el prompt de arranque: {exc}") from exc

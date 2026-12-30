@@ -20,8 +20,11 @@ UPLOAD_OVERHEAD_BYTES = 64 * 1024  # margen del formulario multipart sobre el ta
 MAX_FILE_NAME_CHARS = 200  # largo maximo del nombre de un audio pedido por nombre
 
 # Prompt de arranque (etapa 6): mazo y cantidad cuando el pedido no los trae (los mismos valores por defecto del bot).
+# La cantidad depende de si la transcripcion tiene cliente.
 DEFAULT_DECK = "aula"
 DEFAULT_SENTENCES = 10
+# E3: el material de un cliente pide hasta 100 (una sola llamada al modelo llena varias semanas).
+CLIENT_SENTENCES = 100
 
 
 def load_env() -> None:

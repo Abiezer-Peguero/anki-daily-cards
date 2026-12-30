@@ -1,10 +1,12 @@
 """Pruebas del prompt de arranque (etapa 6): mazo y cantidad al pedir la transcripcion y GET /jobs/{id}/prompt."""
 import socket
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
 
+from anki_pipeline.prompt import build_prompt
 from service import links
 from service.jobs import JobStore
 from service.main import create_app
@@ -82,7 +84,7 @@ def test_prompt_uses_the_deck_and_count_of_the_request(make_client, kind):
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
     text = r.text
     assert text.startswith("Voy a pegarte la transcripción de un video en inglés.")
-    assert "Mazo: podcast" in text and "@deck: podcast" in text and "Cantidad: 8 oraciones" in text
+    assert "Mazo: podcast" in text and "@deck: podcast" in text and "Cantidad: hasta 8 oraciones." in text
     assert text.rstrip().endswith("Transcripción:\nHello {{DECK}} there.\nThe bank approved my loan.")  # la transcripcion no se toca
     assert "\r" not in text and "{{N}}" not in text and "{{TEXT}}" not in text
 
@@ -93,7 +95,24 @@ def test_prompt_defaults_to_aula_and_10(make_client, kind):
     job_id = submit(c, kind)
     wait_done(c, job_id)
     text = c.get(f"/jobs/{job_id}/prompt", headers=HEADERS).text
-    assert "Mazo: aula" in text and "Cantidad: 10 oraciones" in text
+    assert "Mazo: aula" in text and "Cantidad: hasta 10 oraciones." in text
+
+
+@pytest.mark.parametrize("kind", ["inbox", "link"])
+@pytest.mark.parametrize(("extra", "esperado"), [({"client_ref": "a014"}, 100), ({"client_ref": "a014", "n_sentences": 8}, 8)])
+def test_prompt_of_a_client_asks_up_to_100_unless_a_count_is_given(make_client, kind, extra, esperado):
+    c = make_client()
+    job_id = submit(c, kind, **extra)
+    wait_done(c, job_id)
+    text = c.get(f"/jobs/{job_id}/prompt", headers=HEADERS).text
+    assert f"Cantidad: hasta {esperado} oraciones." in text
+
+
+def test_prompt_template_and_the_copy_to_paste_by_hand_are_the_same():
+    raiz = Path(__file__).resolve().parents[1]
+    manual = (raiz / "prompts" / "generar_oraciones.md").read_text(encoding="utf-8")
+    bloque = manual.split("\n```\n")[1]
+    assert bloque == build_prompt("blogs", 100, "PEGA AQUÍ EL TEXTO").rstrip("\n")
 
 
 @pytest.mark.parametrize("kind", ["inbox", "link"])
