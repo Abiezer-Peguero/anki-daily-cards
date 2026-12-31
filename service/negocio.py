@@ -339,6 +339,44 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             "bienvenida": _bienvenida_a_json(c.bienvenida) if c.bienvenida is not None else None,
         }
 
+    def _cambiar_estado(accion: Callable[[psycopg.Connection, str], repo.CambioDeEstado], codigo: str) -> repo.CambioDeEstado:
+        try:
+            with _base_o_503(), connect() as conn:
+                return accion(conn, codigo)
+        except repo.ClienteNoExiste as exc:
+            raise HTTPException(status_code=404, detail={
+                "motivo": "cliente_no_existe",
+                "mensaje": f"No encontré ningún cliente con el código {codigo.lower()}. No cambié nada."}) from exc
+        except repo.ClienteBloqueado as exc:
+            raise HTTPException(status_code=409, detail={
+                "motivo": "cliente_bloqueado", "mensaje": f"{exc} No cambié nada."}) from exc
+
+    @router.post("/clientes/{codigo}/baja")
+    def baja(codigo: CodigoCliente) -> dict[str, Any]:
+        """`baja <codigo>` (DF3-82): responde `codigo`, `cambio` y `mensaje` (el texto para el operador).
+        404 no existe; 409 `cliente_bloqueado`."""
+        c = _cambiar_estado(repo.dar_de_baja, codigo)
+        quien = f"{c.nombre} ({c.codigo})"
+        mensaje = (f"✅ Di de baja a {quien}. No recibirá más tarjetas ni avisos, y no se le escribe nada.\n"
+                   f"Peticiones sin procesar descartadas: {c.descartadas}.\n"
+                   f"Oraciones guardadas sin enviar: {c.guardadas}.\n"
+                   f"Para deshacer, escribe: reactivar {c.codigo}") if c.cambio else \
+            f"{quien} ya estaba de baja. No cambié nada."
+        return {"codigo": c.codigo, "cambio": c.cambio, "mensaje": mensaje}
+
+    @router.post("/clientes/{codigo}/reactivar")
+    def reactivar(codigo: CodigoCliente) -> dict[str, Any]:
+        """`reactivar <codigo>` (DF3-82): como `baja`, al reves."""
+        c = _cambiar_estado(repo.reactivar, codigo)
+        quien = f"{c.nombre} ({c.codigo})"
+        if not c.cambio:
+            mensaje = f"{quien} ya está activo. No cambié nada."
+        else:
+            periodo = (f"Su período cubre hasta el {(c.vence_el - timedelta(days=1)).isoformat()}." if c.cubierto
+                       else "No tiene período vigente: no recibirá nada hasta que registres su pago.")
+            mensaje = f"✅ Reactivé a {quien}. {periodo}\nLo que se descartó con la baja no vuelve."
+        return {"codigo": c.codigo, "cambio": c.cambio, "mensaje": mensaje}
+
     @router.get("/clientes/{codigo}/bienvenida")
     def bienvenida(codigo: CodigoCliente) -> dict[str, Any]:
         """El correo de bienvenida de un cliente que ya existe (para reenviarlo), sin cambiar nada: `codigo`, `nombre`,

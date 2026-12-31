@@ -1137,6 +1137,57 @@ def registrar_cliente(
     )
 
 
+# ------------------------------------------------------------------ baja y reactivacion (DF3-82)
+@dataclass(frozen=True)
+class CambioDeEstado:
+    codigo: str
+    nombre: str
+    cambio: bool  # False: ya estaba asi y no se toco nada
+    descartadas: int = 0  # peticiones sin procesar descartadas por la baja
+    guardadas: int = 0  # oraciones propias sin enviar, que se conservan
+    vence_el: date | None = None
+    cubierto: bool = False
+
+
+class ClienteBloqueado(Exception):
+    """Un cliente bloqueado no se da de baja ni se reactiva desde el bot (el mensaje lleva nombre y codigo)."""
+
+
+def _para_cambiar_estado(conn: psycopg.Connection[Any], codigo: str) -> dict[str, Any]:
+    cli = conn.execute("SELECT id, codigo, nombre, estado FROM clientes WHERE codigo = %s FOR UPDATE",
+                       (codigo.strip().lower(),)).fetchone()
+    if cli is None:
+        raise ClienteNoExiste("No existe ese cliente.")
+    if cli["estado"] == "bloqueado":
+        raise ClienteBloqueado(f"{cli['nombre']} ({cli['codigo']}) está bloqueado.")
+    return cli
+
+
+def dar_de_baja(conn: psycopg.Connection[Any], codigo: str) -> CambioDeEstado:
+    """`baja <codigo>`: el cliente queda `cancelado` y sus enlaces sin procesar se descartan. Sus oraciones y sus
+    pagos se conservan: si vuelve (con `reactivar` o pagando) sigue donde quedo. Repetirlo no cambia nada."""
+    cli = _para_cambiar_estado(conn, codigo)
+    if cli["estado"] == "cancelado":
+        return CambioDeEstado(cli["codigo"], cli["nombre"], cambio=False)
+    descartadas = conn.execute(
+        "UPDATE contenidos SET estado = 'descartado' WHERE cliente_id = %s AND origen = 'enlace' "
+        "AND estado IN ('en_cola', 'procesando')", (cli["id"],)).rowcount
+    conn.execute("UPDATE clientes SET estado = 'cancelado' WHERE id = %s", (cli["id"],))
+    guardadas = sum(total - entregadas for m in _mazos(conn, cli["id"]) for _, entregadas, total in m.pendientes)
+    return CambioDeEstado(cli["codigo"], cli["nombre"], cambio=True, descartadas=descartadas, guardadas=guardadas)
+
+
+def reactivar(conn: psycopg.Connection[Any], codigo: str) -> CambioDeEstado:
+    """`reactivar <codigo>`: vuelve a `activo`. No regala cobertura ni recupera lo descartado."""
+    cli = _para_cambiar_estado(conn, codigo)
+    if cli["estado"] == "activo":
+        return CambioDeEstado(cli["codigo"], cli["nombre"], cambio=False)
+    conn.execute("UPDATE clientes SET estado = 'activo' WHERE id = %s", (cli["id"],))
+    vence = _vence_el(conn, cli["id"])
+    return CambioDeEstado(cli["codigo"], cli["nombre"], cambio=True, vence_el=vence,
+                          cubierto=esta_cubierto(vence, _hoy(conn)))
+
+
 def cliente_por_correo(conn: psycopg.Connection[Any], correo: str) -> tuple[str, str, Any] | None:
     """(codigo, nombre, precio mensual de su plan) del cliente con ese correo, o None. Solo lectura: nunca devuelve la cedula.
     Lo usa el aviso del correo de soporte para decir de quien es el correo que llego (DF3-59)."""

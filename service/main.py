@@ -14,6 +14,7 @@ Endpoints:
     GET  /clientes/{codigo}/lotes/{numero_lote}/envio (X-API-Key) lo que n8n necesita para mandar el correo del lote (ver service/negocio.py)
     POST /contenido/correo       (X-API-Key) que hacer con un correo de un cliente al buzon del negocio (ver service/contenido.py)
     POST /cargar                 (X-API-Key) pone en la cola las oraciones de un .txt con pie `cargar ...` (ver service/negocio.py)
+    POST /clientes/{codigo}/baja y /reactivar (X-API-Key) da de baja o reactiva a un cliente (ver service/negocio.py)
     GET  /avisos/vencimiento     (X-API-Key) avisos de vencimiento que toca mandar hoy (ver service/negocio.py)
     POST /clientes/{codigo}/avisos/vencimiento/enviado (X-API-Key) registra que ese aviso ya se mando (ver service/negocio.py)
     POST /jobs/armar             (X-API-Key) oraciones -> audios -> mazo .apkg. Responde 202 + job_id

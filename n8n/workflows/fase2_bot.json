@@ -1697,6 +1697,18 @@
               "type": "boolean"
             },
             {
+              "id": "cb9efa9a-f48e-4aab-83fd-976503edb74e",
+              "name": "es_estado",
+              "type": "boolean",
+              "value": "={{ ['baja', 'reactivar'].includes($json.partes[0].toLowerCase()) }}"
+            },
+            {
+              "id": "c11da004-90bf-4845-a540-07212b9a5443",
+              "name": "estado_bien",
+              "type": "boolean",
+              "value": "={{ $json.partes.length === 2 && /^(?=.*[A-Za-z])[A-Za-z0-9_-]{1,64}$/.test($json.partes[1]) }}"
+            },
+            {
               "id": "8971ddb2-6c2c-455b-87ff-4405e5471fc3",
               "name": "es_cambiar",
               "value": "={{ $json.partes[0].toLowerCase() === 'cambiar' }}",
@@ -6488,6 +6500,166 @@
         4080,
         300
       ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aa83bd3f-b506-4cc7-a754-bf98c0abe0dd",
+              "leftValue": "={{ $json.es_estado }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9efef2d1-c589-4eb0-a6c9-a7bc05a82a04",
+      "name": "¿Es comando baja o reactivar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2760,
+        2240
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2140f272-bce8-448a-9c9a-86b58ff401a9",
+              "leftValue": "={{ $json.estado_bien }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "66885ea6-fd03-4ca8-a4f4-11f3610b0a93",
+      "name": "¿Baja bien escrita?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3000,
+        2240
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://host.docker.internal:8000/clientes/' + $json.partes[1].toLowerCase() + '/' + $json.partes[0].toLowerCase() }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "cf788ccb-55af-4448-b2fb-c9d0d56669aa",
+      "name": "Cambiar estado del cliente",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3240,
+        2200
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1026e911-4431-4ff7-8398-dbc7168aa035",
+              "name": "texto",
+              "value": "={{ ($json.statusCode === 200 ? $json.body.mensaje : ($json.body?.detail?.mensaje || 'No cambié nada: ' + (typeof $json.body?.detail === 'string' ? $json.body.detail : 'el servicio respondió HTTP ' + $json.statusCode + '.'))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "79e46385-e044-4cbe-b1c5-6751aa448f99",
+      "name": "Texto de baja",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3480,
+        2160
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b681fcf1-352a-4005-b352-746be73cf391",
+              "name": "texto",
+              "value": "={{ ('No pude cambiar el estado: falló la llamada al servicio (' + ($json.error?.message || 'sin detalle') + '). Repetirlo es seguro.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "f3f9980f-c6be-42b0-b0ac-dee45504336d",
+      "name": "Texto baja sin servicio",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3480,
+        2320
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "e174184d-5dbd-4d03-ae65-b259e5eebfce",
+              "name": "texto",
+              "value": "={{ ('No cambié nada. Escribe exactamente: baja <código> o reactivar <código>. Usa el código, no la cédula (si la escribiste, borra tu mensaje). Ejemplo: baja ana').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "22677529-df68-42e7-99f3-a7c7a8181a1e",
+      "name": "Texto de baja mal escrita",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3240,
+        2440
+      ]
     }
   ],
   "connections": {
@@ -8065,7 +8237,7 @@
         ],
         [
           {
-            "node": "Datos del mensaje",
+            "node": "¿Es comando baja o reactivar?",
             "type": "main",
             "index": 0
           }
@@ -9585,6 +9757,93 @@
       ]
     },
     "Texto de error armar": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es comando baja o reactivar?": {
+      "main": [
+        [
+          {
+            "node": "¿Baja bien escrita?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Datos del mensaje",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Baja bien escrita?": {
+      "main": [
+        [
+          {
+            "node": "Cambiar estado del cliente",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto de baja mal escrita",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cambiar estado del cliente": {
+      "main": [
+        [
+          {
+            "node": "Texto de baja",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto baja sin servicio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto de baja": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto baja sin servicio": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto de baja mal escrita": {
       "main": [
         [
           {
