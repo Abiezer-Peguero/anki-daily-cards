@@ -243,7 +243,8 @@ class Vigilante:
         self._desde = 0.0  # desde cuando no cambia
         self._primer_cambio: float | None = None
         self._reintento = 0.0
-        self._avisado = False
+        self._avisado = False  # fallo de la copia ya avisado
+        self._sin_base = False  # caida de la base ya avisada
         self._parar = threading.Event()
         self._hilo: threading.Thread | None = None
 
@@ -265,9 +266,17 @@ class Vigilante:
         self._reintento, self._avisado = 0.0, False
 
     def revisar(self) -> None:
-        """Una vuelta del vigilante. Nunca lanza: un fallo se registra y se avisa una vez."""
+        """Una vuelta del vigilante. Nunca lanza: un fallo se registra y se avisa una vez.
+
+        La base caida se avisa aparte, una vez por cada caida (DF3-85)."""
         try:
             self._revisar()
+        except psycopg.OperationalError as exc:
+            if not self._sin_base:
+                self._sin_base = True
+                log.warning("respaldo: la base no responde: %s", type(exc).__name__)
+                self.avisar("⚠️ La base de datos no responde. Mientras siga así no hay repartos ni copias: "
+                            f"revisa que Docker Desktop y el contenedor {self.cfg.contenedor} estén encendidos.")
         except Exception as exc:  # noqa: BLE001  (el hilo no debe morir)
             detalle = str(exc) if isinstance(exc, (RespaldoError, telegram.TelegramError, settings.ConfigError)) \
                 else type(exc).__name__
@@ -280,6 +289,7 @@ class Vigilante:
         t = self.reloj()
         with self.conectar() as conn:
             actual = huella(conn)
+        self._sin_base = False  # la base contesta: la proxima caida se avisa otra vez
         estado = leer_estado(self.cfg.carpeta)
         if actual == estado.get("huella"):
             self._visto = self._primer_cambio = None

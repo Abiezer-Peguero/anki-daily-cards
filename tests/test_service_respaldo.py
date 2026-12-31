@@ -9,6 +9,7 @@ from datetime import datetime
 from pathlib import Path
 
 import httpx
+import psycopg
 import pytest
 
 from service import respaldo, settings, telegram
@@ -33,10 +34,13 @@ class Escena:
         self.volcados = 0
         self.falla_volcado = False
         self.falla_envio = False
+        self.base_caida = False
         monkeypatch.setattr(respaldo, "huella", lambda conn: self.datos)
 
         @contextmanager
         def conectar():
+            if self.base_caida:
+                raise psycopg.errors.ConnectionTimeout("connection timeout expired")
             yield None
 
         self.v = respaldo.Vigilante(
@@ -179,6 +183,29 @@ def test_volcado_fallido_avisa_una_sola_vez(escena):
     escena.falla_volcado = True
     escena.pasan(3600)
     assert len(escena.avisos) == 2  # tras una copia buena, el siguiente fallo vuelve a avisar
+
+
+def test_base_caida_avisa_una_vez_por_cada_caida(escena):
+    escena.pasan(respaldo.CALMA_S + 2 * respaldo.CADA_S)
+    for caida in (1, 2):
+        escena.base_caida = True
+        escena.pasan(3600)
+        assert len(escena.avisos) == caida
+        assert "La base de datos no responde" in escena.avisos[-1]
+        assert "anki_postgres" in escena.avisos[-1]
+        escena.base_caida = False
+        escena.pasan(2 * respaldo.CADA_S)  # vuelve sin cambios: no hay copia nueva y aun asi se rearma
+    assert escena.volcados == 1
+
+
+def test_la_base_caida_no_gasta_el_aviso_de_la_copia(escena):
+    escena.base_caida = True
+    escena.pasan(600)
+    escena.base_caida = False
+    escena.falla_volcado = True
+    escena.pasan(3600)
+    assert len(escena.avisos) == 2
+    assert "No pude completar el respaldo" in escena.avisos[-1]
 
 
 def test_envio_a_telegram_sin_sonido_y_sin_filtrar_el_token(monkeypatch, tmp_path):
