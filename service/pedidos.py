@@ -5,6 +5,8 @@ POST /pedidos                        {url, cliente, deck, n_sentences?, language
 GET  /pedidos/turno                  las que ya toca mandar al operador (`listo`) o fallaron (`fallido`).
 POST /pedidos/{numero}/entregado     el operador ya recibio el prompt.
 POST /pedidos/{numero}/descartar     no se va a procesar.
+POST /pedidos/{numero}/reintentar    una fallida se intenta otra vez (DF3-89).
+GET  /pedidos/{numero}/aviso         el correo al cliente de una fallida o ya entregada; POST /pedidos/{numero}/avisado la cierra.
 El prompt de cada una sale de GET /jobs/{job_id}/prompt y las oraciones vuelven por /cargar con `cargar <codigo> <numero>`.
 """
 from __future__ import annotations
@@ -62,6 +64,14 @@ class Peticion:
     pedido: repo.Pedido
     job_id: str
     delante: bool  # todavia no le toca
+
+
+class PedidoNoFallido(Exception):
+    """Esa orden pide una peticion fallida (o, para avisar, una cuyo .txt ya se entrego)."""
+
+
+class SinAudio(Exception):
+    """El audio de esa peticion ya no esta."""
 
 
 def crear_peticion(
@@ -128,8 +138,57 @@ def crear_peticion_audio(
         if nuevo:
             store.discard(nuevo)
         raise
+    store.borrar_audio(p.trabajo_anterior)  # el mismo audio reenviado: la copia guardada ya no hace falta
     worker.submit(nuevo)
     return Peticion(p, nuevo, delante)
+
+
+def reintentar_pedido(
+    connect: Callable[[], AbstractContextManager[psycopg.Connection]], store: JobStore, worker: Worker, numero: int,
+) -> repo.PedidoAbierto:
+    """Transcribe otra vez una peticion fallida, con los mismos ajustes (DF3-89). Un enlace se descarga de nuevo; un
+    audio adjunto usa la copia que se guardo.
+
+    Lanza AntivirusError, PedidoNoExiste, PedidoNoFallido, SinAudio o HTTPException 503 (base)."""
+    antivirus.ensure_ready()
+    nuevo = None
+    try:
+        with _base_o_503(), connect() as conn:
+            p = repo.pedido_abierto(conn, numero)
+            if p.entregado or not store.fallo(p.trabajo):
+                raise PedidoNoFallido(f"La petición {numero} no ha fallado.")
+            previo = store.get(p.trabajo) if p.trabajo else None
+            comun = {"client_ref": p.codigo, "deck": p.deck_alias, "n_sentences": previo.n_sentences if previo else None,
+                     "language": previo.language if previo else "en"}
+            if p.es_audio:
+                audio = store.job_dir(previo.job_id) / previo.input_file if previo and previo.input_file else None
+                if audio is None or not audio.is_file():
+                    raise SinAudio(f"Ya no tengo el audio de la petición {numero}. Escribe: avisar {numero}")
+                job = store.create("adjunto", input_file=previo.input_file, source_name=previo.source_name, **comun)
+                nuevo = job.job_id
+                shutil.copyfile(audio, store.job_dir(nuevo) / job.input_file)
+            else:
+                job = store.create("descargar", input_file=pipeline.DOWNLOAD_AUDIO_NAME, **comun)
+                nuevo = job.job_id
+                (store.job_dir(nuevo) / pipeline.LINK_FILE).write_text(p.enlace, encoding="utf-8")
+            repo.guardar_trabajo_pedido(conn, numero, nuevo)
+    except BaseException:  # la base no confirmo: el trabajo no debe quedar suelto
+        if nuevo:
+            store.discard(nuevo)
+        raise
+    store.borrar_audio(p.trabajo)  # ya esta confirmado: el audio vive en el trabajo nuevo
+    worker.submit(nuevo)
+    return p
+
+
+def _palabras(store: JobStore, job: Job) -> int | None:
+    """Cuantas palabras tiene la transcripcion: si son muy pocas, el operador lo ve sin abrir el archivo (DF3-90)."""
+    if not job.result_file:
+        return None
+    try:
+        return len((store.job_dir(job.job_id) / job.result_file).read_text(encoding="utf-8").split())
+    except OSError:
+        return None
 
 
 def _cabeza(p: repo.Pedido) -> str:
@@ -137,12 +196,10 @@ def _cabeza(p: repo.Pedido) -> str:
 
 
 def _mensaje_de_fallo(p: repo.Pedido, motivo: str) -> str:
-    es_audio = (p.enlace or "").startswith("audio:")
-    que_hacer = "Pide al cliente que reenvíe el audio" if es_audio else "Vuelve a mandar el enlace"
-    mensaje = f"❌ {_cabeza(p)} Falló: {motivo} {que_hacer} o escribe: descartar {p.pedido_id}"
-    if p.enlace and not es_audio:  # la linea lista para reenviar: con las que se piden solas el operador no la tiene a mano
-        mensaje += f"\nPara reenviarlo, manda al bot:\n{p.enlace} {p.codigo} {p.deck_alias} {settings.CLIENT_SENTENCES}"
-    return mensaje
+    return (f"❌ {_cabeza(p)} Falló: {motivo}\n"
+            f"Para intentarlo otra vez, escribe: reintentar {p.pedido_id}\n"
+            f"Para avisarle al cliente por correo, escribe: avisar {p.pedido_id}\n"
+            f"Para quitarla sin avisar, escribe: descartar {p.pedido_id}")
 
 
 def avisar_fallo(connect: Callable[[], AbstractContextManager[psycopg.Connection]], avisar: Callable[[str], None],
@@ -210,7 +267,8 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
                 salida.append({**base, "estado": "fallido", "archivo": None, "mensaje": _mensaje_de_fallo(p, motivo)})
             elif job.status == SUCCEEDED:
                 nombre = os.path.splitext(job.source_name or f"{p.codigo}__audio")[0]
-                salida.append({**base, "estado": "listo", "archivo": f"{nombre}.txt", "mensaje": _cabeza(p)})
+                salida.append({**base, "estado": "listo", "archivo": f"{nombre}.txt", "mensaje": _cabeza(p),
+                               "palabras": _palabras(store, job)})
         return {"pedidos": salida}
 
     @router.post("/{numero}/entregado")
@@ -220,7 +278,9 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             with _base_o_503(), connect() as conn:
                 fila = next((p for p in repo.pedidos_en_turno(conn, store.fallo) if p.pedido_id == numero), None)
                 job = store.get(fila.trabajo) if fila and fila.trabajo else None
-                titulo = os.path.splitext(job.source_name)[0] if job and job.source_name else None
+                # un adjunto conserva el nombre de archivo del cliente: es el que se cita si hay que avisarle (DF3-90)
+                titulo = (os.path.splitext(job.source_name)[0]
+                          if job and job.source_name and job.kind != "adjunto" else None)
                 repo.marcar_pedido_entregado(conn, numero, titulo)
         except repo.PedidoNoExiste as exc:
             raise HTTPException(404, {"motivo": "pedido_no_existe", "mensaje": str(exc)}) from exc
@@ -239,6 +299,47 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
                 store.update(p.trabajo, cargado=True)
             except (OSError, KeyError):
                 log.warning("no pude marcar la transcripcion como usada")
+        store.borrar_audio(p.trabajo)
         return {"pedido_id": p.pedido_id, "codigo": p.codigo, "mensaje": f"🗑️ Descarté la petición {p.pedido_id} de {_quien(p)}."}
+
+    @router.post("/{numero}/reintentar", status_code=202)
+    def reintentar(numero: Numero, request: Request) -> dict[str, Any]:
+        """404 no hay esa peticion; 409 `pedido_no_fallido` o `sin_audio`; 503 antivirus o base."""
+        try:
+            p = reintentar_pedido(connect, request.app.state.store, request.app.state.worker, numero)
+        except antivirus.AntivirusError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except repo.PedidoNoExiste as exc:
+            raise HTTPException(404, {"motivo": "pedido_no_existe", "mensaje": str(exc)}) from exc
+        except PedidoNoFallido as exc:
+            raise HTTPException(409, {"motivo": "pedido_no_fallido", "mensaje": str(exc)}) from exc
+        except SinAudio as exc:
+            raise HTTPException(409, {"motivo": "sin_audio", "mensaje": str(exc)}) from exc
+        return {"pedido_id": numero, "mensaje": (
+            f"🔁 Reintentando la petición {numero} de {p.nombre} ({p.codigo}). "
+            "Te llega el .txt cuando le toque, o el aviso si vuelve a fallar.")}
+
+    @router.get("/{numero}/aviso")
+    def aviso(numero: Numero, request: Request) -> dict[str, Any]:
+        """Solo lectura: el correo para el cliente. 404 no hay esa peticion; 409 `pedido_no_fallido`."""
+        store: JobStore = request.app.state.store
+        try:
+            with _base_o_503(), connect() as conn:
+                p = repo.pedido_abierto(conn, numero)
+                if not p.entregado and not store.fallo(p.trabajo):
+                    raise HTTPException(409, {"motivo": "pedido_no_fallido", "mensaje": (
+                        f"La petición {numero} todavía se está transcribiendo o esperando su turno. Podrás avisar "
+                        "cuando te llegue su .txt o si falla.")})
+                asunto, texto, soporte = repo.correo_de_pedido_fallido(conn, p)
+        except repo.PedidoNoExiste as exc:
+            raise HTTPException(404, {"motivo": "pedido_no_existe", "mensaje": str(exc)}) from exc
+        return {"pedido_id": numero, "codigo": p.codigo, "nombre": p.nombre, "email": p.email, "asunto": asunto,
+                "texto": texto, "soporte": soporte}
+
+    @router.post("/{numero}/avisado")
+    def avisado(numero: Numero, request: Request) -> dict[str, Any]:
+        """El correo al cliente ya salio: la peticion se cierra."""
+        cerrada = descartar(numero, request)
+        return {**cerrada, "mensaje": f"Cerré la petición {numero}."}
 
     return router

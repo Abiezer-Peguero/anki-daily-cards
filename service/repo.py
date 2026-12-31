@@ -433,6 +433,7 @@ class Pedido:
     trabajo: str | None
     periodo_vencido: bool = False
     enlace: str | None = None
+    trabajo_anterior: str | None = None  # la peticion fallida que se reutiliza tenia este trabajo
 
 
 def _pedido_pendiente(conn: psycopg.Connection[Any], pedido_id: int, cliente_id: int | None = None) -> dict[str, Any] | None:
@@ -472,18 +473,19 @@ def crear_pedido(
         "SELECT id, estado, trabajo FROM contenidos WHERE cliente_id = %s AND origen = %s AND enlace = %s "
         "AND estado <> 'descartado' ORDER BY id LIMIT 1", (cli["id"], origen, enlace)
     ).fetchone()
+    anterior = None
     if previa is None:
         if limite_diario is not None and _peticiones_de_hoy(conn, cli["id"]) >= limite_diario:
             raise LimiteDiario(f"Ya lleva {limite_diario} enlaces o audios hoy.")
         pedido_id = crear_contenido(
             conn, cliente_id=cli["id"], titulo=(titulo or enlace)[:200], origen=origen, enlace=enlace, deck_alias=deck_alias)
     elif previa["estado"] == "en_cola" and reintentable(previa["trabajo"]):
-        pedido_id = previa["id"]
+        pedido_id, anterior = previa["id"], previa["trabajo"]
         conn.execute("UPDATE contenidos SET deck_alias = %s WHERE id = %s", (deck_alias, pedido_id))
     else:
         raise PedidoRepetido(f"Ese {origen} ya lo pidió {cli['nombre']} ({cli['codigo']}): petición {previa['id']}.")
     vencido = not esta_cubierto(_vence_el(conn, cli["id"]), _hoy(conn))
-    return Pedido(pedido_id, cli["codigo"], cli["nombre"], deck_alias, None, vencido, enlace)
+    return Pedido(pedido_id, cli["codigo"], cli["nombre"], deck_alias, None, vencido, enlace, anterior)
 
 
 def _peticiones_de_hoy(conn: psycopg.Connection[Any], cliente_id: int) -> int:
@@ -609,6 +611,44 @@ def marcar_pedido_entregado(conn: psycopg.Connection[Any], pedido_id: int, titul
     conn.execute(
         "UPDATE contenidos SET estado = 'procesando', titulo = coalesce(%s, titulo) WHERE id = %s",
         (titulo or None, pedido_id))
+
+
+@dataclass(frozen=True)
+class PedidoAbierto:
+    """Una peticion sin oraciones todavia, con lo que hace falta para reintentarla o avisarle al cliente."""
+
+    pedido_id: int
+    codigo: str
+    nombre: str
+    email: str
+    deck_alias: str
+    trabajo: str | None
+    enlace: str
+    es_audio: bool
+    titulo: str
+    entregado: bool  # el operador ya recibio su .txt
+
+
+def pedido_abierto(conn: psycopg.Connection[Any], pedido_id: int) -> PedidoAbierto:
+    """La fila (bloqueada) de una peticion 'en_cola' o 'procesando' (DF3-89, DF3-90). Lanza PedidoNoExiste."""
+    f = None
+    if 0 < pedido_id < 2**62:
+        f = conn.execute(
+            "SELECT c.id, c.deck_alias, c.trabajo, c.enlace, c.origen, c.titulo, c.estado, cl.codigo, cl.nombre, cl.email "
+            f"FROM contenidos c JOIN clientes cl ON cl.id = c.cliente_id WHERE c.id = %s AND {ES_PEDIDO_C} "
+            "AND c.estado IN ('en_cola', 'procesando') FOR UPDATE OF c", (pedido_id,)).fetchone()
+    if f is None:
+        raise PedidoNoExiste("No hay una petición pendiente con ese número.")
+    return PedidoAbierto(f["id"], f["codigo"], f["nombre"], f["email"], f["deck_alias"], f["trabajo"],
+                         f["enlace"], f["origen"] == "audio", f["titulo"], f["estado"] == "procesando")
+
+
+def correo_de_pedido_fallido(conn: psycopg.Connection[Any], p: PedidoAbierto) -> tuple[str, str, str | None]:
+    """(asunto, texto, soporte) del correo al cliente cuyo audio o enlace no se pudo procesar (DF3-89)."""
+    soporte = correo_soporte(conn)
+    valores = {"nombre": p.nombre, "contenido": p.titulo if p.es_audio else p.enlace}
+    texto = re.sub(r"\{(nombre|contenido)\}", lambda m: valores[m.group(1)], _texto_fijo(conn, "pedido_fallido_cuerpo"))
+    return (mensaje(conn, "pedido_fallido_asunto", p.nombre), con_pie_de_soporte(conn, texto, soporte), soporte)
 
 
 def descartar_pedido(conn: psycopg.Connection[Any], pedido_id: int) -> Pedido:
@@ -1177,6 +1217,7 @@ class CambioDeEstado:
     guardadas: int = 0  # oraciones propias sin enviar, que se conservan
     vence_el: date | None = None
     cubierto: bool = False
+    trabajos: tuple[str, ...] = ()  # los de las peticiones que descarto la baja
 
 
 class ClienteBloqueado(Exception):
@@ -1201,10 +1242,11 @@ def dar_de_baja(conn: psycopg.Connection[Any], codigo: str) -> CambioDeEstado:
         return CambioDeEstado(cli["codigo"], cli["nombre"], cambio=False)
     descartadas = conn.execute(
         f"UPDATE contenidos SET estado = 'descartado' WHERE cliente_id = %s AND {ES_PEDIDO} "
-        "AND estado IN ('en_cola', 'procesando')", (cli["id"],)).rowcount
+        "AND estado IN ('en_cola', 'procesando') RETURNING trabajo", (cli["id"],)).fetchall()
     conn.execute("UPDATE clientes SET estado = 'cancelado' WHERE id = %s", (cli["id"],))
     guardadas = sum(total - entregadas for m in _mazos(conn, cli["id"]) for _, entregadas, total in m.pendientes)
-    return CambioDeEstado(cli["codigo"], cli["nombre"], cambio=True, descartadas=descartadas, guardadas=guardadas)
+    return CambioDeEstado(cli["codigo"], cli["nombre"], cambio=True, descartadas=len(descartadas), guardadas=guardadas,
+                          trabajos=tuple(f["trabajo"] for f in descartadas if f["trabajo"]))
 
 
 def reactivar(conn: psycopg.Connection[Any], codigo: str) -> CambioDeEstado:

@@ -7,6 +7,7 @@ en cola o corriendo se marcan como fallidos (no se reanudan solos).
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import shutil
@@ -22,6 +23,9 @@ SUCCEEDED = "succeeded"
 FAILED = "failed"
 
 _ID_RE = re.compile(r"^job_[0-9a-f]{12}$")
+
+
+log = logging.getLogger("anki.service")
 
 
 def utcnow_iso() -> str:
@@ -93,6 +97,16 @@ class JobStore:
         job = self.get(job_id) if job_id else None
         return job is None or job.status == FAILED
 
+    def borrar_audio(self, job_id: str | None) -> None:
+        """Borra el audio que se guardo de un adjunto fallido para poder reintentarlo (DF3-89)."""
+        job = self.get(job_id) if job_id else None
+        if job is None or job.kind != "adjunto" or job.status != FAILED or not job.input_file:
+            return
+        try:
+            (self.job_dir(job.job_id) / job.input_file).unlink(missing_ok=True)
+        except OSError:
+            log.warning("trabajo %s: no pude borrar el audio guardado", job.job_id)
+
     def all_jobs(self) -> list[Job]:
         """Copia de todos los trabajos conocidos (en cualquier estado), sin orden garantizado."""
         with self._lock:
@@ -134,7 +148,8 @@ class JobStore:
                 job.status = FAILED
                 job.error = "Interrumpido: el servicio se reinicio antes de que el trabajo terminara."
                 job.finished_at = utcnow_iso()
-                if job.input_file:  # el audio subido es privado: no se deja huerfano
+                # el audio subido es privado: no se deja huerfano. El de un adjunto se guarda para reintentar (DF3-89)
+                if job.input_file and job.kind != "adjunto":
                     (child / job.input_file).unlink(missing_ok=True)
                 self._write(job)
             self._jobs[job.job_id] = job

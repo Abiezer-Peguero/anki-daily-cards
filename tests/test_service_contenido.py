@@ -315,7 +315,7 @@ def test_el_mismo_audio_no_entra_dos_veces_salvo_que_fallara_y_el_fallo_no_pide_
     assert repetido["comandos"] == [] and "Ese audio ya lo pidió" in repetido["texto"]
     api.app.state.store.update(peticiones(conn)[0]["trabajo"], status=FAILED, error="sin voz")
     mensaje = turno(api)[0]["mensaje"]
-    assert "Pide al cliente que reenvíe el audio o escribe: descartar" in mensaje
+    assert "escribe: avisar " in mensaje
     assert "enlace" not in mensaje and "audio:" not in mensaje
     assert subir(api).json()["comandos"] == primero  # la misma peticion
     assert len(peticiones(conn)) == 1
@@ -460,15 +460,15 @@ def test_si_el_audio_falla_se_avisa_al_momento_con_su_descartar(api, conn):  # n
     avisos = []
     fallar(api, conn, peticiones(conn)[0]["trabajo"], avisos)
     assert avisos == [turno(api)[0]["mensaje"]]  # el mismo texto que saldria con el resumen
-    assert avisos[0].startswith(f"❌ Petición {n} de Cliente cristofer") and "reenvíe el audio" in avisos[0]
+    assert avisos[0].startswith(f"❌ Petición {n} de Cliente cristofer") and f"escribe: reintentar {n}" in avisos[0]
 
 
-def test_si_la_descarga_falla_el_aviso_trae_la_linea_para_reenviar(api, conn):  # noqa: F811
+def test_si_la_descarga_falla_el_aviso_ofrece_reintentar(api, conn):  # noqa: F811
     cliente(conn)
     datos(api)
     avisos = []
     fallar(api, conn, filas(conn)[0]["trabajo"], avisos)
-    assert len(avisos) == 1 and avisos[0].endswith(f"{VIDEO} cristofer movies 100")
+    assert len(avisos) == 1 and f"escribe: reintentar {filas(conn)[0]['id']}" in avisos[0]
 
 
 def test_una_peticion_descartada_o_un_trabajo_suelto_no_avisan(api, conn):  # noqa: F811

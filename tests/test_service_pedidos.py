@@ -71,7 +71,9 @@ def test_no_sale_hasta_que_termina_de_transcribir(api, conn):  # noqa: F811
     r = pedir(api).json()
     assert turno(api) == []
     transcrito(api, r["job_id"])
-    assert turno(api) == [{"pedido_id": r["pedido_id"], "codigo": "cristofer", "nombre": "Cliente cristofer",
+    (almacen(api).job_dir(r["job_id"]) / "transcript.txt").write_text("the bank approved my loan\n", encoding="utf-8")
+    assert turno(api) == [{"palabras": 5,
+                           "pedido_id": r["pedido_id"], "codigo": "cristofer", "nombre": "Cliente cristofer",
                            "deck": "podcast", "job_id": r["job_id"], "pie": f"cargar cristofer {r['pedido_id']}",
                            "estado": "listo", "archivo": "cristofer__bank_loans.txt",
                            "mensaje": f"Petición {r['pedido_id']} de Cliente cristofer (cristofer), mazo Podcast."}]
@@ -175,11 +177,11 @@ def test_el_mismo_video_en_otra_forma_tampoco_entra_dos_veces(api, conn):  # noq
     assert pedir(api, url="https://youtu.be/dQw4w9WgXcQ?si=x").status_code == 409
 
 
-def test_el_fallo_trae_la_linea_para_reenviarlo(api, conn):  # noqa: F811
+def test_el_fallo_dice_como_reintentarlo(api, conn):  # noqa: F811
     cliente(conn)
     a = pedir(api).json()
     almacen(api).update(a["job_id"], status=FAILED, error="No se pudo descargar.")
-    assert turno(api)[0]["mensaje"].endswith(f"manda al bot:\n{URL} cristofer podcast 100")
+    assert f"escribe: reintentar {a['pedido_id']}" in turno(api)[0]["mensaje"]
 
 
 def test_una_peticion_fallida_no_retiene_el_txt_de_las_siguientes(api, conn):  # noqa: F811

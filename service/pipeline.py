@@ -135,16 +135,19 @@ def transcribe_command(audio: Path, out_dir: Path, language: str) -> list[str]:
             "--language", language]
 
 
-def transcribir_runner(job: Job, store: JobStore, stage_runner: StageRunner = run_stage) -> str:
+def transcribir_runner(job: Job, store: JobStore, stage_runner: StageRunner = run_stage,
+                       conservar_si_falla: bool = False) -> str:
     """Transcribe el audio subido. Devuelve el nombre del .txt dentro de la carpeta del trabajo.
 
-    El audio original se borra siempre al terminar (bien o mal): es privado y ya no hace falta.
+    El audio original se borra al terminar (bien o mal): es privado y ya no hace falta. Con `conservar_si_falla`
+    (audios adjuntos, DF3-89) se guarda si la transcripcion falla, para poder reintentarla.
     """
     folder = store.job_dir(job.job_id)
     log = folder / "log.txt"
     if not job.input_file:
         raise JobError("El trabajo no tiene archivo de entrada.")
     audio = folder / job.input_file
+    bien = False
     try:
         if not audio.is_file():
             raise JobError("El archivo de entrada ya no existe.")
@@ -161,9 +164,11 @@ def transcribir_runner(job: Job, store: JobStore, stage_runner: StageRunner = ru
         result = folder / TRANSCRIPT_NAME
         result.write_text(text, encoding="utf-8", newline="\n")  # siempre \n, tambien en Windows
         produced.unlink()
+        bien = True
         return result.name
     finally:
-        audio.unlink(missing_ok=True)
+        if bien or not conservar_si_falla:
+            audio.unlink(missing_ok=True)
 
 
 DOWNLOAD_AUDIO_NAME = "entrada.mp3"  # nombre fijo del audio descargado (yt-dlp convierte a mp3)
@@ -238,23 +243,20 @@ def adjunto_runner(job: Job, store: JobStore, stage_runner: StageRunner = run_st
                    scanner: Callable[[Path], str] = antivirus.scan_file) -> str:
     """Audio que un cliente adjunto en un correo (DF3-86): lo analiza (si el interruptor lo pide) y lo transcribe.
 
-    El audio se borra siempre al terminar.
+    El audio se borra al terminar bien, o si el antivirus lo rechaza; si falla la transcripcion se guarda (DF3-89).
     """
     folder = store.job_dir(job.job_id)
     audio = folder / (job.input_file or "")
+    if not job.input_file or not audio.is_file():
+        raise JobError("El trabajo no tiene archivo de entrada.")
     try:
-        if not job.input_file or not audio.is_file():
-            raise JobError("El trabajo no tiene archivo de entrada.")
-        try:
-            provider = scanner(audio)
-        except antivirus.AntivirusError as exc:
-            raise JobError(f"Antivirus: {exc}") from exc
-        with open(folder / "log.txt", "a", encoding="utf-8") as fh:
-            fh.write(f"[antivirus] proveedor: {provider}" + (" (sin analisis)" if provider == antivirus.OFF else "") + "\n")
-        return transcribir_runner(job, store, stage_runner)
-    finally:
-        if job.input_file:
-            audio.unlink(missing_ok=True)
+        provider = scanner(audio)
+    except antivirus.AntivirusError as exc:
+        audio.unlink(missing_ok=True)
+        raise JobError(f"Antivirus: {exc}") from exc
+    with open(folder / "log.txt", "a", encoding="utf-8") as fh:
+        fh.write(f"[antivirus] proveedor: {provider}" + (" (sin analisis)" if provider == antivirus.OFF else "") + "\n")
+    return transcribir_runner(job, store, stage_runner, conservar_si_falla=True)
 
 
 def armar_runner(job: Job, store: JobStore, stage_runner: StageRunner = run_stage) -> str:

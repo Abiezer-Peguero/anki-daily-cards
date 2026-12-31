@@ -613,7 +613,7 @@
         "resource": "message",
         "operation": "sendMessage",
         "chatId": "={{ $('Leer mensaje del bot').first().json.chat_id }}",
-        "text": "={{ (($('Datos del mensaje').first().json.es_enlace === true && $('Datos del mensaje').first().json.cliente !== '') ? $json.body.mensaje : 'Recibido, ' + ($('Datos del mensaje').first().json.es_enlace ? 'descargando y transcribiendo ' : 'transcribiendo ') + $('Datos del mensaje').first().json.etiqueta + '…').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+        "text": "={{ (($('Datos del mensaje').first().json.es_enlace === true && $('Datos del mensaje').first().json.cliente !== '') ? $json.body.mensaje : 'Recibido, ' + ($('Datos del mensaje').first().json.es_enlace ? 'descargando y transcribiendo ' : 'transcribiendo ') + $('Datos del mensaje').first().json.etiqueta + '…').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
         "additionalFields": {
           "appendAttribution": false,
           "parse_mode": "HTML"
@@ -893,7 +893,7 @@
             {
               "id": "1e9fd877-46eb-4e70-8439-cc64404bbe37",
               "name": "texto",
-              "value": "={{ ('Falló la transcripción de ' + $('Datos del mensaje').first().json.etiqueta + ': ' + ($json.error || 'sin detalle') + ' (trabajo ' + $json.job_id + ')' + (($('Datos del mensaje').first().json.es_enlace === true && $('Datos del mensaje').first().json.cliente !== '') ? '. Vuelve a mandar el enlace o escribe: descartar ' + $('Crear trabajo').first().json.body.pedido_id : '')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('Falló la transcripción de ' + $('Datos del mensaje').first().json.etiqueta + ': ' + ($json.error || 'sin detalle') + ' (trabajo ' + $json.job_id + ')' + (($('Datos del mensaje').first().json.es_enlace === true && $('Datos del mensaje').first().json.cliente !== '') ? '\\nPara intentarlo otra vez, escribe: reintentar ' + $('Crear trabajo').first().json.body.pedido_id + '\\nPara avisarle al cliente por correo, escribe: avisar ' + $('Crear trabajo').first().json.body.pedido_id + '\\nPara quitarla sin avisar, escribe: descartar ' + $('Crear trabajo').first().json.body.pedido_id : '')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -1050,7 +1050,7 @@
             {
               "id": "3d646ec7-0a57-4a95-8a75-86d6fcbb8d3e",
               "name": "texto",
-              "value": "={{ ('No pude usar el archivo «' + $json.file_name + '»: ' + $json.problema.replace(/[.\\s]+$/, '') + (/^\\s*cargar(\\s|$)/i.test($json.caption) ? '. No cargué nada.' : '. No se armó ningún mazo (no pude identificar de qué cliente es).')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude usar el archivo «' + $json.file_name + '»: ' + $json.problema.replace(/[.\\s]+$/, '') + (/^\\s*cargar(\\s|$)/i.test($json.caption) ? '. No cargué nada.' : '. No se armó ningún mazo (no pude identificar de qué cliente es).')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -1134,7 +1134,7 @@
             {
               "id": "e1969177-bc8e-4dad-8835-46ce5727b230",
               "name": "texto",
-              "value": "={{ ($json.statusCode === 200 ? $json.body.mensaje : 'No cargué nada: ' + ($json.body?.detail?.mensaje || (typeof $json.body?.detail === 'string' ? $json.body.detail : 'el servicio rechazó el archivo (HTTP ' + $json.statusCode + ').'))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ($json.statusCode === 200 ? $json.body.mensaje : 'No cargué nada: ' + ($json.body?.detail?.mensaje || (typeof $json.body?.detail === 'string' ? $json.body.detail : 'el servicio rechazó el archivo (HTTP ' + $json.statusCode + ').'))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -1157,7 +1157,7 @@
             {
               "id": "6f53027d-e4c0-4fda-98ec-3fe2722e3ff3",
               "name": "texto",
-              "value": "={{ ('No pude cargar: falló la llamada al servicio (' + ($json.error?.message || 'sin detalle') + '). No sé si quedó cargado; repetirlo es seguro: si ya estaba, te dirá que ya está en la cola.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude cargar: falló la llamada al servicio (' + ($json.error?.message || 'sin detalle') + '). No sé si quedó cargado; repetirlo es seguro: si ya estaba, te dirá que ya está en la cola.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -1213,7 +1213,7 @@
             {
               "id": "3e7c8682-d6f7-46f4-9a9d-5e7003453dc5",
               "name": "texto",
-              "value": "={{ ('Hay varias transcripciones pendientes y no sé de cuál es «' + $json.file_name + '»: ' + $json.candidatas + '. No se armó ningún mazo. ' + 'Reenvía el .txt con el nombre del audio (por ejemplo ' + $json.ejemplo + ') o con el cliente como pie de foto (solo sirve si ese cliente tiene una sola pendiente).').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('Hay varias transcripciones pendientes y no sé de cuál es «' + $json.file_name + '»: ' + $json.candidatas + '. No se armó ningún mazo. ' + 'Reenvía el .txt con el nombre del audio (por ejemplo ' + $json.ejemplo + ') o con el cliente como pie de foto (solo sirve si ese cliente tiene una sola pendiente).').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -1269,7 +1269,7 @@
             {
               "id": "1ae538b2-a505-4bd1-a2c2-0547416a2688",
               "name": "texto",
-              "value": "={{ ('El pie de foto «' + $json.caption + '» no es un cliente válido (letras, números, _ y -, hasta 64). No se armó ningún mazo (cliente sin identificar). Reenvía el archivo con otro pie o sin pie. Para ponerlo en la cola de un cliente, el pie es: cargar <código>.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('El pie de foto «' + $json.caption + '» no es un cliente válido (letras, números, _ y -, hasta 64). No se armó ningún mazo (cliente sin identificar). Reenvía el archivo con otro pie o sin pie. Para ponerlo en la cola de un cliente, el pie es: cargar <código>.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -1352,7 +1352,7 @@
             {
               "id": "aafcfd86-a8b5-4783-a051-24a132e914e3",
               "name": "texto",
-              "value": "={{ ('No se pudo armar el mazo de «' + $('Datos del documento').first().json.file_name + '» (' + $('Datos del documento').first().json.cliente + ') (HTTP ' + $json.statusCode + '): ' + (typeof $json.body.detail === 'string' ? $json.body.detail : JSON.stringify($json.body.detail))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No se pudo armar el mazo de «' + $('Datos del documento').first().json.file_name + '» (' + $('Datos del documento').first().json.cliente + ') (HTTP ' + $json.statusCode + '): ' + (typeof $json.body.detail === 'string' ? $json.body.detail : JSON.stringify($json.body.detail))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -1538,7 +1538,7 @@
             {
               "id": "3241bbf7-b909-4693-ab2d-0e95d7f2f61b",
               "name": "texto",
-              "value": "={{ ('Falló el armado del mazo de «' + $('Datos del documento').first().json.file_name + '» (' + $('Datos del documento').first().json.cliente + '): ' + ($json.error || 'sin detalle') + ' (trabajo ' + $json.job_id + ')').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('Falló el armado del mazo de «' + $('Datos del documento').first().json.file_name + '» (' + $('Datos del documento').first().json.cliente + '): ' + ($json.error || 'sin detalle') + ' (trabajo ' + $json.job_id + ')').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -1699,14 +1699,26 @@
             {
               "id": "cb9efa9a-f48e-4aab-83fd-976503edb74e",
               "name": "es_estado",
-              "type": "boolean",
-              "value": "={{ ['baja', 'reactivar'].includes($json.partes[0].toLowerCase()) }}"
+              "value": "={{ ['baja', 'reactivar'].includes($json.partes[0].toLowerCase()) }}",
+              "type": "boolean"
             },
             {
               "id": "c11da004-90bf-4845-a540-07212b9a5443",
               "name": "estado_bien",
-              "type": "boolean",
-              "value": "={{ $json.partes.length === 2 && /^(?=.*[A-Za-z])[A-Za-z0-9_-]{1,64}$/.test($json.partes[1]) }}"
+              "value": "={{ $json.partes.length === 2 && /^(?=.*[A-Za-z])[A-Za-z0-9_-]{1,64}$/.test($json.partes[1]) }}",
+              "type": "boolean"
+            },
+            {
+              "id": "b82601fa-689b-4650-9139-15d48e1a9400",
+              "name": "es_fallida",
+              "value": "={{ ['reintentar', 'avisar'].includes($json.partes[0].toLowerCase()) }}",
+              "type": "boolean"
+            },
+            {
+              "id": "99f173ef-88c3-4dc5-8a29-09468648a91c",
+              "name": "fallida_bien",
+              "value": "={{ $json.partes.length === 2 && /^[0-9]{1,18}$/.test($json.partes[1]) && Number($json.partes[1]) >= 1 }}",
+              "type": "boolean"
             },
             {
               "id": "8971ddb2-6c2c-455b-87ff-4405e5471fc3",
@@ -1917,7 +1929,7 @@
             {
               "id": "1ad00cee-0c1d-4520-9a01-1c2c95e0a3fe",
               "name": "texto",
-              "value": "={{ ('Formato de envío no válido: «' + $json.original + '». Escribe exactamente: enviar <código> <lote> (el código con letras, números, _ o -, y el lote un número de 1 en adelante). Ejemplo: enviar a014 3. No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('Formato de envío no válido: «' + $json.original + '». Escribe exactamente: enviar <código> <lote> (el código con letras, números, _ o -, y el lote un número de 1 en adelante). Ejemplo: enviar a014 3. No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -1940,7 +1952,7 @@
             {
               "id": "931a90de-86db-4de8-b776-ba446ed24c5b",
               "name": "texto",
-              "value": "={{ ('No envié nada: «' + $json.partes[0] + '» no es el comando exacto. Para enviar escribe exactamente: ' + $json.linea).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No envié nada: «' + $json.partes[0] + '» no es el comando exacto. Para enviar escribe exactamente: ' + $json.linea).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2029,7 +2041,7 @@
             {
               "id": "0c478cab-1c17-4741-8733-0b99721705b5",
               "name": "texto",
-              "value": "={{ ('No repartí nada: «' + $json.original + '» no es el comando exacto. Para repartir escribe solo: hoy').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No repartí nada: «' + $json.original + '» no es el comando exacto. Para repartir escribe solo: hoy').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2108,7 +2120,7 @@
             {
               "id": "e02f5d07-a7ec-4c99-9136-7307322dbd63",
               "name": "texto",
-              "value": "={{ ('Todavía no está configurado el remitente del correo. Abre el nodo «Remitente del correo» del flujo, escribe el correo del negocio y vuelve a mandar el comando. No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('Todavía no está configurado el remitente del correo. Abre el nodo «Remitente del correo» del flujo, escribe el correo del negocio y vuelve a mandar el comando. No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2237,7 +2249,7 @@
             {
               "id": "9f87599b-5eb4-4ef6-b709-94289600c219",
               "name": "texto",
-              "value": "={{ ('No pude completar el envío del lote ' + $('Datos del comando').first().json.lote + ' de «' + $('Datos del comando').first().json.codigo + '»: falló una llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude completar el envío del lote ' + $('Datos del comando').first().json.lote + ' de «' + $('Datos del comando').first().json.codigo + '»: falló una llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2329,7 +2341,7 @@
             {
               "id": "e50d8237-b7e7-44a8-8b41-77f9afd4bf69",
               "name": "texto",
-              "value": "={{ ('No pude mandar el correo del lote ' + $('Pedir datos del envío').first().json.body.numero_lote + ' de «' + $('Pedir datos del envío').first().json.body.codigo + '» a ' + $('Pedir datos del envío').first().json.body.email + ': ' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '. No marqué nada: el lote sigue generado. Revisa la credencial SMTP de n8n (correo y contraseña de aplicación) y repite: enviar ' + $('Pedir datos del envío').first().json.body.codigo + ' ' + $('Pedir datos del envío').first().json.body.numero_lote).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude mandar el correo del lote ' + $('Pedir datos del envío').first().json.body.numero_lote + ' de «' + $('Pedir datos del envío').first().json.body.codigo + '» a ' + $('Pedir datos del envío').first().json.body.email + ': ' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '. No marqué nada: el lote sigue generado. Revisa la credencial SMTP de n8n (correo y contraseña de aplicación) y repite: enviar ' + $('Pedir datos del envío').first().json.body.codigo + ' ' + $('Pedir datos del envío').first().json.body.numero_lote).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2352,7 +2364,7 @@
             {
               "id": "bd1a8885-8233-4e39-baef-324296b42728",
               "name": "texto",
-              "value": "={{ ('El servidor de correo no aceptó el destinatario ' + $('Pedir datos del envío').first().json.body.email + ' (lote ' + $('Pedir datos del envío').first().json.body.numero_lote + ' de «' + $('Pedir datos del envío').first().json.body.codigo + '»). No marqué nada: el lote sigue generado. Revisa el correo del cliente.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('El servidor de correo no aceptó el destinatario ' + $('Pedir datos del envío').first().json.body.email + ' (lote ' + $('Pedir datos del envío').first().json.body.numero_lote + ' de «' + $('Pedir datos del envío').first().json.body.codigo + '»). No marqué nada: el lote sigue generado. Revisa el correo del cliente.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2433,7 +2445,7 @@
             {
               "id": "17b04f9c-7dba-4fb9-a257-78c4ff9f8c99",
               "name": "texto",
-              "value": "={{ ('✅ Enviado el lote ' + $('Pedir datos del envío').first().json.body.numero_lote + ' de ' + $('Pedir datos del envío').first().json.body.nombre + ' (cliente: ' + $('Pedir datos del envío').first().json.body.codigo + ') a ' + $('Pedir datos del envío').first().json.body.email + '. Ya quedó marcado como enviado.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('✅ Enviado el lote ' + $('Pedir datos del envío').first().json.body.numero_lote + ' de ' + $('Pedir datos del envío').first().json.body.nombre + ' (cliente: ' + $('Pedir datos del envío').first().json.body.codigo + ') a ' + $('Pedir datos del envío').first().json.body.email + '. Ya quedó marcado como enviado.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2456,7 +2468,7 @@
             {
               "id": "852bdb7a-5fc1-4bdf-964a-1672a3fdfe11",
               "name": "texto",
-              "value": "={{ ('⚠️ El correo del lote ' + $('Pedir datos del envío').first().json.body.numero_lote + ' de «' + $('Pedir datos del envío').first().json.body.codigo + '» SÍ salió a ' + $('Pedir datos del envío').first().json.body.email + ', pero no pude marcar el lote como enviado (' + ($json.body ? 'HTTP ' + $json.statusCode + ': ' + (typeof $json.body.detail === 'string' ? $json.body.detail : JSON.stringify($json.body.detail)) : (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle')) + '). NO lo reenvíes: revisa el servicio y marca el lote como enviado.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('⚠️ El correo del lote ' + $('Pedir datos del envío').first().json.body.numero_lote + ' de «' + $('Pedir datos del envío').first().json.body.codigo + '» SÍ salió a ' + $('Pedir datos del envío').first().json.body.email + ', pero no pude marcar el lote como enviado (' + ($json.body ? 'HTTP ' + $json.statusCode + ': ' + (typeof $json.body.detail === 'string' ? $json.body.detail : JSON.stringify($json.body.detail)) : (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle')) + '). NO lo reenvíes: revisa el servicio y marca el lote como enviado.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2562,7 +2574,7 @@
             {
               "id": "97edbdc8-1543-411e-b4ae-d25d54ab120e",
               "name": "texto",
-              "value": "={{ ('No pude borrar tu mensaje con la cédula (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). Bórralo tú del chat.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude borrar tu mensaje con la cédula (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). Bórralo tú del chat.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2618,7 +2630,7 @@
             {
               "id": "8ae1a8f9-7b0a-473b-8511-9707cbdabafe",
               "name": "texto",
-              "value": "={{ ('Formato de pago no válido. Escribe: pago <cédula o código> <monto> [AAAA-MM-DD]. Ejemplos: pago a014 850 — pago 001-1234567-8 1700 2026-12-20. El monto va sin comas y con punto para los decimales; la fecha es opcional (por defecto hoy). No se registró ningún pago.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('Formato de pago no válido. Escribe: pago <cédula o código> <monto> [AAAA-MM-DD]. Ejemplos: pago a014 850 — pago 001-1234567-8 1700 2026-12-20. El monto va sin comas y con punto para los decimales; la fecha es opcional (por defecto hoy). No se registró ningún pago.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2702,7 +2714,7 @@
             {
               "id": "92084d07-09f8-4688-aa30-bc95f966cc51",
               "name": "texto",
-              "value": "={{ ((() => { const p = $json.body; const rd = (s) => 'RD$' + Number(s).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); let t = '✅ Registré ' + rd(p.monto) + ' de ' + p.nombre + ' (' + p.codigo + ') con fecha ' + p.fecha + '. Pago nº ' + p.pago_id + '.'; if (p.cubre_mes) t += ' Cubre ' + (p.meses > 1 ? p.meses + ' meses, ' : '') + 'hasta ' + p.cubierto_hasta + '.'; else t += ' ⚠️ Este pago no llega al precio del plan (' + rd(p.precio_mensual) + '): no suma días de cobertura. ' + (p.cubierto_hasta ? 'El cliente sigue cubierto hasta ' + p.cubierto_hasta + '.' : 'El cliente sigue sin cobertura.'); if (p.estado_antes !== p.estado_despues) t += ' Estaba ' + p.estado_antes + ': lo dejé activo.'; if (p.estado_despues === 'bloqueado') t += ' ⚠️ El cliente sigue BLOQUEADO: el pago se guardó, pero no se reactivó.'; if (!p.confirmacion) t += ' No le mandé correo de confirmación.'; return t; })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ((() => { const p = $json.body; const rd = (s) => 'RD$' + Number(s).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); let t = '✅ Registré ' + rd(p.monto) + ' de ' + p.nombre + ' (' + p.codigo + ') con fecha ' + p.fecha + '. Pago nº ' + p.pago_id + '.'; if (p.cubre_mes) t += ' Cubre ' + (p.meses > 1 ? p.meses + ' meses, ' : '') + 'hasta ' + p.cubierto_hasta + '.'; else t += ' ⚠️ Este pago no llega al precio del plan (' + rd(p.precio_mensual) + '): no suma días de cobertura. ' + (p.cubierto_hasta ? 'El cliente sigue cubierto hasta ' + p.cubierto_hasta + '.' : 'El cliente sigue sin cobertura.'); if (p.estado_antes !== p.estado_despues) t += ' Estaba ' + p.estado_antes + ': lo dejé activo.'; if (p.estado_despues === 'bloqueado') t += ' ⚠️ El cliente sigue BLOQUEADO: el pago se guardó, pero no se reactivó.'; if (!p.confirmacion) t += ' No le mandé correo de confirmación.'; return t; })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2725,7 +2737,7 @@
             {
               "id": "12d69d4b-77d6-4cdb-ac80-cf33747fb185",
               "name": "texto",
-              "value": "={{ ((() => { const s = $json.statusCode; const d = ($json.body || {}).detail; const rd = (s) => 'RD$' + Number(s).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); if (s === 404) return 'No encontré ningún cliente con ese código o cédula. No se registró nada.'; if (s === 409 && d && d.motivo === 'pago_duplicado') return 'Ya había un pago de ' + rd(d.monto) + ' de ' + d.nombre + ' (' + d.codigo + ') con fecha ' + d.fecha + ' (pago nº ' + d.pago_id + '). No registré otro.'; if (s === 422) return 'No se registró nada: ' + (typeof d === 'string' ? d : 'el monto o la fecha no son válidos.'); if (s === 503) return 'No pude registrar el pago ahora: ' + (typeof d === 'string' ? d : 'el servicio no está listo.'); return 'No pude registrar el pago (HTTP ' + s + '). No se registró nada.'; })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ((() => { const s = $json.statusCode; const d = ($json.body || {}).detail; const rd = (s) => 'RD$' + Number(s).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); if (s === 404) return 'No encontré ningún cliente con ese código o cédula. No se registró nada.'; if (s === 409 && d && d.motivo === 'pago_duplicado') return 'Ya había un pago de ' + rd(d.monto) + ' de ' + d.nombre + ' (' + d.codigo + ') con fecha ' + d.fecha + ' (pago nº ' + d.pago_id + '). No registré otro.'; if (s === 422) return 'No se registró nada: ' + (typeof d === 'string' ? d : 'el monto o la fecha no son válidos.'); if (s === 503) return 'No pude registrar el pago ahora: ' + (typeof d === 'string' ? d : 'el servicio no está listo.'); return 'No pude registrar el pago (HTTP ' + s + '). No se registró nada.'; })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2748,7 +2760,7 @@
             {
               "id": "4642d6ef-ac4b-469a-8ada-a3664fe24dab",
               "name": "texto",
-              "value": "={{ ('No pude registrar el pago: falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). No sé si quedó registrado; si repites el comando y ya estaba, te lo diré.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude registrar el pago: falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). No sé si quedó registrado; si repites el comando y ya estaba, te lo diré.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2912,7 +2924,7 @@
             {
               "id": "bd743bc6-9380-4525-8a17-2b9f9f83a89c",
               "name": "texto",
-              "value": "={{ ('✉️ Le mandé la confirmación del pago a ' + $('Datos de la confirmación').first().json.email + ' (' + $('Datos de la confirmación').first().json.codigo + ').').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('✉️ Le mandé la confirmación del pago a ' + $('Datos de la confirmación').first().json.email + ' (' + $('Datos de la confirmación').first().json.codigo + ').').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2935,7 +2947,7 @@
             {
               "id": "fbdc0b64-f798-4456-970f-be640dba35db",
               "name": "texto",
-              "value": "={{ ('El servidor de correo no aceptó ' + $('Datos de la confirmación').first().json.email + ' para la confirmación del pago de ' + $('Datos de la confirmación').first().json.codigo + '. El pago SÍ quedó registrado: no lo repitas.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('El servidor de correo no aceptó ' + $('Datos de la confirmación').first().json.email + ' para la confirmación del pago de ' + $('Datos de la confirmación').first().json.codigo + '. El pago SÍ quedó registrado: no lo repitas.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -2958,7 +2970,7 @@
             {
               "id": "c4a9fb77-ba3a-47e7-bc3d-246115b7479a",
               "name": "texto",
-              "value": "={{ ('No pude mandar la confirmación del pago a ' + $('Datos de la confirmación').first().json.email + ' (' + $('Datos de la confirmación').first().json.codigo + '): ' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '. El pago SÍ quedó registrado: no lo repitas.' + ($('Remitente del correo').first().json.remitente.includes('REEMPLAZAR') ? ' Falta el correo del negocio en el nodo «Remitente del correo».' : '')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude mandar la confirmación del pago a ' + $('Datos de la confirmación').first().json.email + ' (' + $('Datos de la confirmación').first().json.codigo + '): ' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '. El pago SÍ quedó registrado: no lo repitas.' + ($('Remitente del correo').first().json.remitente.includes('REEMPLAZAR') ? ' Falta el correo del negocio en el nodo «Remitente del correo».' : '')).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3047,7 +3059,7 @@
             {
               "id": "ad112fa4-1028-4705-8419-43a93953d4ba",
               "name": "texto",
-              "value": "={{ ('Formato de registro no válido. Escribe: registrar <cédula> <correo> [lote=N] [codigo=xxx] <nombre completo>. Ejemplo: registrar 001-1234567-8 ana@gmail.com Ana Pérez. lote=N son las oraciones de cada envío semanal, de 1 a 300 (por defecto 60). La prueba gratis es siempre de 14 días; si la persona paga desde el primer día, agrega prueba=no. No se registró a nadie.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('Formato de registro no válido. Escribe: registrar <cédula> <correo> [lote=N] [codigo=xxx] <nombre completo>. Ejemplo: registrar 001-1234567-8 ana@gmail.com Ana Pérez. lote=N son las oraciones de cada envío semanal, de 1 a 300 (por defecto 60). La prueba gratis es siempre de 14 días; si la persona paga desde el primer día, agrega prueba=no. No se registró a nadie.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3131,7 +3143,7 @@
             {
               "id": "bc9da2f6-9f9d-48ee-a281-e222db437221",
               "name": "texto",
-              "value": "={{ ((() => { const c = $json.body; return '✅ Registré a ' + c.nombre + ' (código ' + c.codigo + '). Correo: ' + c.email + '. Envío semanal de ' + c.oraciones_por_lote + ' oraciones. ' + (c.prueba_hasta ? 'Prueba gratis hasta ' + c.prueba_hasta + '.' : 'Sin prueba gratis: su servicio empieza con su primer pago (pago ' + c.codigo + ' <monto> <fecha>).') + ' Enseguida le mando el correo de bienvenida.'; })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ((() => { const c = $json.body; return '✅ Registré a ' + c.nombre + ' (código ' + c.codigo + '). Correo: ' + c.email + '. Envío semanal de ' + c.oraciones_por_lote + ' oraciones. ' + (c.prueba_hasta ? 'Prueba gratis hasta ' + c.prueba_hasta + '.' : 'Sin prueba gratis: su servicio empieza con su primer pago (pago ' + c.codigo + ' <monto> <fecha>).') + ' Enseguida le mando el correo de bienvenida.'; })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3154,7 +3166,7 @@
             {
               "id": "cf9f7186-f768-4706-ad0e-6301f2be40cd",
               "name": "texto",
-              "value": "={{ ((() => { const s = $json.statusCode; const d = ($json.body || {}).detail; const ok = d && typeof d === 'object' && !Array.isArray(d); const campo = { cedula: 'esa cédula', email: 'ese correo', codigo: 'ese código' }; if (s === 409 && ok && d.motivo === 'dato_repetido') return 'No registré a nadie: ya existe un cliente con ' + (campo[d.campo] || 'ese dato') + '.'; if (s === 422 && ok && d.mensaje) return 'No registré a nadie: ' + d.mensaje; if (s === 422) return 'No registré a nadie: algún dato no es válido.'; if (s === 503) return 'No pude registrar ahora: ' + (typeof d === 'string' ? d : 'el servicio no está listo.'); return 'No pude registrar (HTTP ' + s + '). No se registró a nadie.'; })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ((() => { const s = $json.statusCode; const d = ($json.body || {}).detail; const ok = d && typeof d === 'object' && !Array.isArray(d); const campo = { cedula: 'esa cédula', email: 'ese correo', codigo: 'ese código' }; if (s === 409 && ok && d.motivo === 'dato_repetido') return 'No registré a nadie: ya existe un cliente con ' + (campo[d.campo] || 'ese dato') + '.'; if (s === 422 && ok && d.mensaje) return 'No registré a nadie: ' + d.mensaje; if (s === 422) return 'No registré a nadie: algún dato no es válido.'; if (s === 503) return 'No pude registrar ahora: ' + (typeof d === 'string' ? d : 'el servicio no está listo.'); return 'No pude registrar (HTTP ' + s + '). No se registró a nadie.'; })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3177,7 +3189,7 @@
             {
               "id": "6414c0aa-2d8f-40b6-94cc-859956581f1b",
               "name": "texto",
-              "value": "={{ ('No pude registrar: falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). No sé si quedó registrado; si repites el comando y ya existía, te dirá que esa cédula ya existe.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude registrar: falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). No sé si quedó registrado; si repites el comando y ya existía, te dirá que esa cédula ya existe.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3301,7 +3313,7 @@
             {
               "id": "25a92e84-7502-4c21-a3c7-b3b4402e519d",
               "name": "texto",
-              "value": "={{ ('✉️ Bienvenida enviada a ' + $('Datos de la bienvenida').first().json.email + ' (' + $('Datos de la bienvenida').first().json.codigo + ').').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('✉️ Bienvenida enviada a ' + $('Datos de la bienvenida').first().json.email + ' (' + $('Datos de la bienvenida').first().json.codigo + ').').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3324,7 +3336,7 @@
             {
               "id": "eca31173-ee29-4b25-9e49-b93a57c7128e",
               "name": "texto",
-              "value": "={{ ('El servidor de correo no aceptó ' + $('Datos de la bienvenida').first().json.email + ' para la bienvenida de ' + $('Datos de la bienvenida').first().json.codigo + '. Revisa el correo del cliente y, cuando lo corrijas, escribe: bienvenida ' + $('Datos de la bienvenida').first().json.codigo).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('El servidor de correo no aceptó ' + $('Datos de la bienvenida').first().json.email + ' para la bienvenida de ' + $('Datos de la bienvenida').first().json.codigo + '. Revisa el correo del cliente y, cuando lo corrijas, escribe: bienvenida ' + $('Datos de la bienvenida').first().json.codigo).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3347,7 +3359,7 @@
             {
               "id": "22b488dc-c163-4275-babb-629b2dd54782",
               "name": "texto",
-              "value": "={{ ('No pude mandar la bienvenida a ' + $('Datos de la bienvenida').first().json.email + ' (' + $('Datos de la bienvenida').first().json.codigo + '): ' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '.' + ($('Remitente del correo').first().json.remitente.includes('REEMPLAZAR') ? ' Falta el correo del negocio en el nodo «Remitente del correo».' : '') + ' Cuando lo arregles, escribe: bienvenida ' + $('Datos de la bienvenida').first().json.codigo).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude mandar la bienvenida a ' + $('Datos de la bienvenida').first().json.email + ' (' + $('Datos de la bienvenida').first().json.codigo + '): ' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '.' + ($('Remitente del correo').first().json.remitente.includes('REEMPLAZAR') ? ' Falta el correo del negocio en el nodo «Remitente del correo».' : '') + ' Cuando lo arregles, escribe: bienvenida ' + $('Datos de la bienvenida').first().json.codigo).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3436,7 +3448,7 @@
             {
               "id": "edfd30b4-ebe2-4dca-96f8-701c0a43c881",
               "name": "texto",
-              "value": "={{ ('Formato no válido. Escribe: bienvenida <código>. Ejemplo: bienvenida ana. No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('Formato no válido. Escribe: bienvenida <código>. Ejemplo: bienvenida ana. No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3517,7 +3529,7 @@
             {
               "id": "a1f8d906-0860-4bbc-9c29-2d736b76c4d8",
               "name": "texto",
-              "value": "={{ ((() => { const s = $json.statusCode; const d = ($json.body || {}).detail; if (s === 404) return 'No existe ningún cliente con ese código. No se mandó ningún correo.'; if (s === 409 && d && d.mensaje) return d.mensaje + ' No se mandó ningún correo.'; return 'No pude pedir la bienvenida (HTTP ' + s + '). No se mandó ningún correo.'; })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ((() => { const s = $json.statusCode; const d = ($json.body || {}).detail; if (s === 404) return 'No existe ningún cliente con ese código. No se mandó ningún correo.'; if (s === 409 && d && d.mensaje) return d.mensaje + ' No se mandó ningún correo.'; return 'No pude pedir la bienvenida (HTTP ' + s + '). No se mandó ningún correo.'; })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3540,7 +3552,7 @@
             {
               "id": "de9c11aa-45b0-4f1b-a161-41b08dd10227",
               "name": "texto",
-              "value": "={{ ('No pude pedir la bienvenida: falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude pedir la bienvenida: falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3629,7 +3641,7 @@
             {
               "id": "470b5413-3918-4bca-b463-7d93bbc51ffd",
               "name": "texto",
-              "value": "={{ ('No cargué nada: «cargar» no es un mensaje. Adjunta el .txt de oraciones como archivo y escribe en su pie de foto: cargar <código> (o cargar clase).').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No cargué nada: «cargar» no es un mensaje. Adjunta el .txt de oraciones como archivo y escribe en su pie de foto: cargar <código> (o cargar clase).').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3685,7 +3697,7 @@
             {
               "id": "cbee1289-c082-43b2-bad8-ecfd6429caf3",
               "name": "texto",
-              "value": "={{ ('Formato no válido. Escribe: cambiar <cédula o código> [correo=…] [lote=N] [nombre=Nombre completo]. El nombre va siempre al final y puede llevar espacios. Ejemplos: cambiar ana lote=15 — cambiar ana correo=nuevo@gmail.com nombre=Ana María Pérez. No se cambió nada.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('Formato no válido. Escribe: cambiar <cédula o código> [correo=…] [lote=N] [nombre=Nombre completo]. El nombre va siempre al final y puede llevar espacios. Ejemplos: cambiar ana lote=15 — cambiar ana correo=nuevo@gmail.com nombre=Ana María Pérez. No se cambió nada.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3802,7 +3814,7 @@
             {
               "id": "b6392f40-6cb3-4e8f-9843-153c32d0f219",
               "name": "texto",
-              "value": "={{ ((() => { const c = $json.body; const k = c.cambios || {}; const t = []; if (k.correo) t.push('correo de ' + k.correo.antes + ' a ' + k.correo.despues); if (k.lote) t.push('envío semanal de ' + k.lote.antes + ' a ' + k.lote.despues + ' oraciones'); if (k.nombre) t.push('nombre de «' + k.nombre.antes + '» a «' + k.nombre.despues + '»'); if (!t.length) return 'No cambié nada en ' + c.nombre + ' (' + c.codigo + '): ya tenía esos datos.'; return '✅ Cambié a ' + c.nombre + ' (' + c.codigo + '): ' + t.join('; ') + '.' + (k.correo ? ' Le mando la bienvenida al correo nuevo.' : ''); })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ((() => { const c = $json.body; const k = c.cambios || {}; const t = []; if (k.correo) t.push('correo de ' + k.correo.antes + ' a ' + k.correo.despues); if (k.lote) t.push('envío semanal de ' + k.lote.antes + ' a ' + k.lote.despues + ' oraciones'); if (k.nombre) t.push('nombre de «' + k.nombre.antes + '» a «' + k.nombre.despues + '»'); if (!t.length) return 'No cambié nada en ' + c.nombre + ' (' + c.codigo + '): ya tenía esos datos.'; return '✅ Cambié a ' + c.nombre + ' (' + c.codigo + '): ' + t.join('; ') + '.' + (k.correo ? ' Le mando la bienvenida al correo nuevo.' : ''); })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3825,7 +3837,7 @@
             {
               "id": "9aa9776a-b938-47e2-9490-d6ccc043d00d",
               "name": "texto",
-              "value": "={{ ((() => { const s = $json.statusCode; const d = ($json.body || {}).detail; const ok = d && typeof d === 'object' && !Array.isArray(d); const campo = { email: 'ese correo' }; if (s === 404) return 'No encontré ningún cliente con ese código o cédula. No se cambió nada.'; if (s === 409 && ok && d.motivo === 'dato_repetido') return 'No cambié nada: ya existe otro cliente con ' + (campo[d.campo] || 'ese dato') + '.'; if (s === 422 && ok && d.mensaje) return 'No cambié nada: ' + d.mensaje; if (s === 422) return 'No cambié nada: algún dato no es válido.'; if (s === 503) return 'No pude cambiar ahora: ' + (typeof d === 'string' ? d : 'el servicio no está listo.'); return 'No pude cambiar (HTTP ' + s + '). No se cambió nada.'; })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ((() => { const s = $json.statusCode; const d = ($json.body || {}).detail; const ok = d && typeof d === 'object' && !Array.isArray(d); const campo = { email: 'ese correo' }; if (s === 404) return 'No encontré ningún cliente con ese código o cédula. No se cambió nada.'; if (s === 409 && ok && d.motivo === 'dato_repetido') return 'No cambié nada: ya existe otro cliente con ' + (campo[d.campo] || 'ese dato') + '.'; if (s === 422 && ok && d.mensaje) return 'No cambié nada: ' + d.mensaje; if (s === 422) return 'No cambié nada: algún dato no es válido.'; if (s === 503) return 'No pude cambiar ahora: ' + (typeof d === 'string' ? d : 'el servicio no está listo.'); return 'No pude cambiar (HTTP ' + s + '). No se cambió nada.'; })()).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -3848,7 +3860,7 @@
             {
               "id": "a281a5e0-3266-4bb8-8a94-4b6005c1191d",
               "name": "texto",
-              "value": "={{ ('No pude cambiar: falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). No sé si quedó cambiado; repetirlo es seguro: si ya estaba, te dirá que no cambió nada.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude cambiar: falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + '). No sé si quedó cambiado; repetirlo es seguro: si ya estaba, te dirá que no cambió nada.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -4166,7 +4178,7 @@
             {
               "id": "ce258a8d-3fd8-48f9-a97e-576b12df35ac",
               "name": "texto",
-              "value": "={{ ('⚠️ El reparto de hoy no se completó: ' + ($json.statusCode ? 'el servicio respondió HTTP ' + $json.statusCode + ' (' + (typeof $json.body.detail === 'string' ? $json.body.detail : JSON.stringify($json.body.detail)) + ')' : 'falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + ')') + '. Escribe hoy para reintentar.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('⚠️ El reparto de hoy no se completó: ' + ($json.statusCode ? 'el servicio respondió HTTP ' + $json.statusCode + ' (' + (typeof $json.body.detail === 'string' ? $json.body.detail : JSON.stringify($json.body.detail)) + ')' : 'falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + ')') + '. Escribe hoy para reintentar.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -4189,7 +4201,7 @@
             {
               "id": "bb4f4beb-441b-4549-b30c-7d066d2ea429",
               "name": "texto",
-              "value": "={{ (($json.statusCode === 200 && $json.body.dia_habil === false) ? 'Hoy es domingo (' + $json.body.fecha + '): no hay reparto.' : 'No pude pedir el reparto: ' + ($json.statusCode ? 'el servicio respondió HTTP ' + $json.statusCode + ' (' + (typeof ($json.body || {}).detail === 'string' ? $json.body.detail : JSON.stringify(($json.body || {}).detail)) + ')' : 'falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + ')') + '. ¿Están encendidos el servicio y la base? Vuelve a escribir hoy cuando lo estén.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ (($json.statusCode === 200 && $json.body.dia_habil === false) ? 'Hoy es domingo (' + $json.body.fecha + '): no hay reparto.' : 'No pude pedir el reparto: ' + ($json.statusCode ? 'el servicio respondió HTTP ' + $json.statusCode + ' (' + (typeof ($json.body || {}).detail === 'string' ? $json.body.detail : JSON.stringify(($json.body || {}).detail)) + ')' : 'falló la llamada al servicio (' + (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle') + ')') + '. ¿Están encendidos el servicio y la base? Vuelve a escribir hoy cuando lo estén.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -5119,7 +5131,7 @@
             {
               "id": "8ef42c1e-c00a-4508-b958-0f71af9f4883",
               "name": "texto",
-              "value": "={{ ('⚠️ No pude pedir los avisos de vencimiento: ' + ($json.statusCode ? 'HTTP ' + $json.statusCode + ': ' + JSON.stringify(($json.body || {}).detail) : (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle')) + '. No se mandó ningún aviso; se vuelve a intentar en el próximo reparto.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('⚠️ No pude pedir los avisos de vencimiento: ' + ($json.statusCode ? 'HTTP ' + $json.statusCode + ': ' + JSON.stringify(($json.body || {}).detail) : (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle')) + '. No se mandó ningún aviso; se vuelve a intentar en el próximo reparto.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -5729,7 +5741,7 @@
         "binaryPropertyName": "data",
         "additionalFields": {
           "parse_mode": "HTML",
-          "caption": "={{ $('Un pedido a la vez').item.json.mensaje.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + '\\n\\nPega TODO este archivo en tu modelo e invoca tu skill de oraciones (ya trae el mazo y la cantidad).\\n\\nPara ponerlas en su cola, mándame aquí el .txt de oraciones con este pie de foto; tócalo para copiarlo:\\n<code>' + $('Un pedido a la vez').item.json.pie + '</code>\\n\\nSi no la vas a procesar:\\n<code>descartar ' + $('Un pedido a la vez').item.json.pedido_id + '</code>' }}"
+          "caption": "={{ $('Un pedido a la vez').item.json.mensaje.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') + ($('Un pedido a la vez').item.json.palabras == null ? '' : '\\nLa transcripción tiene ' + $('Un pedido a la vez').item.json.palabras + ($('Un pedido a la vez').item.json.palabras === 1 ? ' palabra.' : ' palabras.')) + '\\n\\nPega TODO este archivo en tu modelo e invoca tu skill de oraciones (ya trae el mazo y la cantidad).\\n\\nPara ponerlas en su cola, mándame aquí el .txt de oraciones con este pie de foto; tócalo para copiarlo:\\n<code>' + $('Un pedido a la vez').item.json.pie + '</code>\\n\\nSi no la vas a procesar:\\n<code>descartar ' + $('Un pedido a la vez').item.json.pedido_id + '</code>\\nSi no sirve y quieres que el cliente mande otro:\\n<code>avisar ' + $('Un pedido a la vez').item.json.pedido_id + '</code>' }}"
         }
       },
       "id": "606412ca-4f64-43ad-8f0d-ca1e9a4a451d",
@@ -5795,7 +5807,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// Recordatorio de las peticiones cuya descarga fallo: frenan las siguientes de ese cliente hasta reenviar el enlace o descartarlas.\nconst r = $input.first().json;\nconst pedidos = r.statusCode === 200 && r.body && Array.isArray(r.body.pedidos) ? r.body.pedidos : [];\nconst esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nreturn pedidos.filter((p) => p.estado === 'fallido').map((p) => ({ json: { texto: esc(p.mensaje).slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') } }));"
+        "jsCode": "// Recordatorio de las peticiones cuya descarga fallo: frenan las siguientes de ese cliente hasta reenviar el enlace o descartarlas.\nconst r = $input.first().json;\nconst pedidos = r.statusCode === 200 && r.body && Array.isArray(r.body.pedidos) ? r.body.pedidos : [];\nconst esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nreturn pedidos.filter((p) => p.estado === 'fallido').map((p) => ({ json: { texto: esc(p.mensaje).slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') } }));"
       },
       "id": "046bfc45-c9a3-433b-8f57-373001c0275a",
       "name": "Peticiones fallidas",
@@ -5899,7 +5911,7 @@
             {
               "id": "ebdca14a-34e9-4bc3-a26a-9547cc72519d",
               "name": "texto",
-              "value": "={{ ('No descarté nada. Escribe exactamente: descartar <número de la petición>. Ejemplo: descartar 12').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No descarté nada. Escribe exactamente: descartar <número de la petición>. Ejemplo: descartar 12').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -5947,7 +5959,7 @@
             {
               "id": "ccf22a19-0342-4da0-8426-4e71b1c458af",
               "name": "texto",
-              "value": "={{ ($json.statusCode === 200 ? $json.body.mensaje : 'No descarté nada: ' + ($json.body?.detail?.mensaje || (typeof $json.body?.detail === 'string' ? $json.body.detail : 'el servicio respondió HTTP ' + $json.statusCode + '.'))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ($json.statusCode === 200 ? $json.body.mensaje : 'No descarté nada: ' + ($json.body?.detail?.mensaje || (typeof $json.body?.detail === 'string' ? $json.body.detail : 'el servicio respondió HTTP ' + $json.statusCode + '.'))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -5970,7 +5982,7 @@
             {
               "id": "e28c64da-ac2c-4e64-8c00-0a0239c624c1",
               "name": "texto",
-              "value": "={{ ('No pude descartar: falló la llamada al servicio (' + ($json.error?.message || 'sin detalle') + '). Repetirlo es seguro.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude descartar: falló la llamada al servicio (' + ($json.error?.message || 'sin detalle') + '). Repetirlo es seguro.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -6051,7 +6063,7 @@
             {
               "id": "3332fb0d-d3fc-4afc-861f-bf23a73d8128",
               "name": "texto",
-              "value": "={{ ('⚠️ No pude revisar a quién le falta contenido: ' + ($json.statusCode ? 'HTTP ' + $json.statusCode + ': ' + JSON.stringify(($json.body || {}).detail) : (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle')) + '. No se mandó ningún aviso; se vuelve a intentar en el próximo reparto.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('⚠️ No pude revisar a quién le falta contenido: ' + ($json.statusCode ? 'HTTP ' + $json.statusCode + ': ' + JSON.stringify(($json.body || {}).detail) : (($json.error && $json.error.message) || (typeof $json.error === 'string' ? $json.error : '') || 'sin detalle')) + '. No se mandó ningún aviso; se vuelve a intentar en el próximo reparto.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -6599,7 +6611,7 @@
             {
               "id": "1026e911-4431-4ff7-8398-dbc7168aa035",
               "name": "texto",
-              "value": "={{ ($json.statusCode === 200 ? $json.body.mensaje : ($json.body?.detail?.mensaje || 'No cambié nada: ' + (typeof $json.body?.detail === 'string' ? $json.body.detail : 'el servicio respondió HTTP ' + $json.statusCode + '.'))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ($json.statusCode === 200 ? $json.body.mensaje : ($json.body?.detail?.mensaje || 'No cambié nada: ' + (typeof $json.body?.detail === 'string' ? $json.body.detail : 'el servicio respondió HTTP ' + $json.statusCode + '.'))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -6622,7 +6634,7 @@
             {
               "id": "b681fcf1-352a-4005-b352-746be73cf391",
               "name": "texto",
-              "value": "={{ ('No pude cambiar el estado: falló la llamada al servicio (' + ($json.error?.message || 'sin detalle') + '). Repetirlo es seguro.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No pude cambiar el estado: falló la llamada al servicio (' + ($json.error?.message || 'sin detalle') + '). Repetirlo es seguro.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -6645,7 +6657,7 @@
             {
               "id": "e174184d-5dbd-4d03-ae65-b259e5eebfce",
               "name": "texto",
-              "value": "={{ ('No cambié nada. Escribe exactamente: baja <código> o reactivar <código>. Usa el código, no la cédula (si la escribiste, borra tu mensaje). Ejemplo: baja ana').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "value": "={{ ('No cambié nada. Escribe exactamente: baja <código> o reactivar <código>. Usa el código, no la cédula (si la escribiste, borra tu mensaje). Ejemplo: baja ana').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
               "type": "string"
             }
           ]
@@ -6659,6 +6671,508 @@
       "position": [
         3240,
         2440
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "8a29d26e-3249-4811-b259-07fb1f3cd8f6",
+              "leftValue": "={{ $json.es_fallida }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e707215b-ce8a-4f55-92ad-81a673f8ae04",
+      "name": "¿Es reintentar o avisar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2760,
+        2640
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0ea032bd-08fd-431d-be2f-54d293557bed",
+              "leftValue": "={{ $json.fallida_bien }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7ae97e89-950d-423e-a3f2-52118d8cea21",
+      "name": "¿Número de petición bien escrito?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3000,
+        2640
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "51a5b031-a75c-460a-899e-d3ae0af64447",
+              "name": "texto",
+              "value": "={{ ('No hice nada. Escribe exactamente: reintentar <número de la petición> o avisar <número de la petición>. Ejemplo: reintentar 12').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "d60ba1b1-e8e0-4108-9f3d-dc27e531589e",
+      "name": "Texto de reintentar o avisar mal escrito",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3240,
+        3240
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "5d710f4c-c423-4d4c-a7ba-668342d6190c",
+              "leftValue": "={{ $json.partes[0].toLowerCase() }}",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "rightValue": "reintentar"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "162c943e-f64c-48ec-9177-bd29555eb0db",
+      "name": "¿Es reintentar?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3240,
+        2640
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://host.docker.internal:8000/pedidos/' + Number($json.partes[1]) + '/reintentar' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "481ba2e2-f4a9-4acb-aaf6-b5e17a8c0c06",
+      "name": "Reintentar petición",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3480,
+        2560
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "daf84607-8e8e-4d37-b546-ebae8866aff6",
+              "name": "texto",
+              "value": "={{ ($json.statusCode === 202 ? $json.body.mensaje : 'No reintenté nada: ' + ($json.body?.detail?.mensaje || (typeof $json.body?.detail === 'string' ? $json.body.detail : 'el servicio respondió HTTP ' + $json.statusCode + '.'))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "480168d1-ee43-4638-a805-44364203a2de",
+      "name": "Texto de reintentar",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3720,
+        2520
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "46930fae-0558-4d10-aa2a-4ca8f23b745f",
+              "name": "texto",
+              "value": "={{ ('No pude reintentar: falló la llamada al servicio (' + ($json.error?.message || 'sin detalle') + '). Repetirlo es seguro.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "0111f304-6f44-44dd-9e50-80fcf11b8b41",
+      "name": "Texto reintentar sin servicio",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3720,
+        2680
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "0f381842-7de1-4bb8-a96d-b56f71392007",
+              "leftValue": "={{ !$('Remitente del correo').first().json.remitente.includes('REEMPLAZAR') }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "15201f85-1b8e-4e3c-be7b-2eaa52668387",
+      "name": "¿Remitente para el aviso?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3480,
+        2880
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ 'http://host.docker.internal:8000/pedidos/' + Number($json.partes[1]) + '/aviso' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "f5ef4e50-04d9-4463-8ff9-89713f5b20d8",
+      "name": "Pedir aviso de fallo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3720,
+        2880
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "7027b7cd-36f5-49ed-bd30-f7eb42e45f74",
+              "leftValue": "={{ $json.statusCode }}",
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              },
+              "rightValue": 200
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "56e00272-ec36-4122-bfd6-0589f755e453",
+      "name": "¿Hay aviso de fallo?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3960,
+        2840
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "4ec87a08-d0de-4dfb-bf4b-3ca4b405d77c",
+              "name": "texto",
+              "value": "={{ ('No avisé a nadie: ' + ($json.body?.detail?.mensaje || (typeof $json.body?.detail === 'string' ? $json.body.detail : 'el servicio respondió HTTP ' + $json.statusCode + '.'))).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "77955cf8-f5b4-4947-b9e5-e4ad633063c0",
+      "name": "Texto aviso de fallo rechazado",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4200,
+        3000
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "d9517089-32af-4fbb-a732-676719966bf6",
+              "name": "texto",
+              "value": "={{ ('No pude preparar el aviso: falló la llamada al servicio (' + ($json.error?.message || 'sin detalle') + '). No se mandó ningún correo.').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "95611a3b-0598-44f8-977e-3d6883b717eb",
+      "name": "Texto aviso de fallo sin servicio",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        3960,
+        3040
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $('Remitente del correo').first().json.remitente }}",
+        "toEmail": "={{ $json.body.email }}",
+        "subject": "={{ $json.body.asunto }}",
+        "emailFormat": "text",
+        "text": "={{ $json.body.texto }}",
+        "options": {
+          "appendAttribution": false,
+          "replyTo": "={{ $json.body.soporte || '' }}"
+        }
+      },
+      "id": "6d0141ce-8a8e-4d68-a672-1ef0c2174b37",
+      "name": "Enviar aviso de fallo",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        4200,
+        2760
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "158f6e76-c802-46d2-a2c8-fe8aedc4bd7d",
+              "leftValue": "={{ Array.isArray($json.accepted) && $json.accepted.length > 0 }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "29975005-277b-4505-977b-b854863eab3c",
+      "name": "¿Aviso de fallo aceptado?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        4440,
+        2720
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "5a4bf799-a2aa-4627-ac5b-0e9e33befdf3",
+              "name": "texto",
+              "value": "={{ ('No salió el correo para ' + $('Pedir aviso de fallo').first().json.body.nombre + ' (' + $('Pedir aviso de fallo').first().json.body.codigo + ')' + ': ' + ($json.error?.message || (typeof $json.error === 'string' ? $json.error : 'sin detalle')) + '. La petición sigue abierta; para intentarlo otra vez, escribe: avisar ' + $('Pedir aviso de fallo').first().json.body.pedido_id).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "34169786-aacb-4e7f-bac3-2dfdfe47ee1e",
+      "name": "Texto aviso de fallo no salió",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4440,
+        2920
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "2c816132-e3c9-49e0-90e0-c2bf99774959",
+              "name": "texto",
+              "value": "={{ ('El servidor de correo no aceptó el aviso para ' + $('Pedir aviso de fallo').first().json.body.nombre + ' (' + $('Pedir aviso de fallo').first().json.body.codigo + ')' + '. La petición sigue abierta. Si su correo está mal, corrígelo (cambiar ' + $('Pedir aviso de fallo').first().json.body.codigo + ' correo=...) y después escribe: avisar ' + $('Pedir aviso de fallo').first().json.body.pedido_id).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "2b22f274-e710-415c-bc48-07e9d842895a",
+      "name": "Texto aviso de fallo no aceptado",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4680,
+        2840
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ 'http://host.docker.internal:8000/pedidos/' + $('Pedir aviso de fallo').first().json.body.pedido_id + '/avisado' }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "1d32c831-dfbb-45d3-8bd3-8d3a0d6dfc51",
+      "name": "Marcar aviso de fallo",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4680,
+        2640
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a86ec619-f585-4090-80a3-29ac82eb2131",
+              "name": "texto",
+              "value": "={{ ($json.statusCode === 200 ? 'Le avisé por correo a ' + $('Pedir aviso de fallo').first().json.body.nombre + ' (' + $('Pedir aviso de fallo').first().json.body.codigo + ')' + '. ' + $json.body.mensaje : 'El correo para ' + $('Pedir aviso de fallo').first().json.body.nombre + ' (' + $('Pedir aviso de fallo').first().json.body.codigo + ')' + ' SÍ salió, pero no pude cerrar la petición ' + $('Pedir aviso de fallo').first().json.body.pedido_id + '. No repitas avisar (le llegaría otro correo). Para cerrarla, escribe: descartar ' + $('Pedir aviso de fallo').first().json.body.pedido_id).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b416483b-1dbb-4786-bb2c-24bcb55e0579",
+      "name": "Texto aviso de fallo enviado",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4920,
+        2600
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "dd980c9f-8206-4b6d-b258-5d39a7994382",
+              "name": "texto",
+              "value": "={{ ('El correo para ' + $('Pedir aviso de fallo').first().json.body.nombre + ' (' + $('Pedir aviso de fallo').first().json.body.codigo + ')' + ' SÍ salió, pero no pude cerrar la petición ' + $('Pedir aviso de fallo').first().json.body.pedido_id + '. No repitas avisar (le llegaría otro correo). Para cerrarla, escribe: descartar ' + $('Pedir aviso de fallo').first().json.body.pedido_id).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').slice(0, 3500).replace(/([Ee]scribe(?: solo| exactamente)?:?|repite:|\\(o) (hoy|cargar clase|descartar \\d+|reintentar \\d+|avisar \\d+|baja [A-Za-z0-9_-]+|reactivar [A-Za-z0-9_-]+|bienvenida [A-Za-z0-9_-]+|enviar [A-Za-z0-9_-]+ \\d+)(?![A-Za-z0-9_-])/g,'$1 <code>$2</code>') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "dc4ad225-e4f3-40a4-af4d-3b44319fcfc3",
+      "name": "Texto aviso de fallo sin marcar",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        4920,
+        2760
       ]
     }
   ],
@@ -8244,6 +8758,372 @@
         ]
       ]
     },
+    "¿Es comando baja o reactivar?": {
+      "main": [
+        [
+          {
+            "node": "¿Baja bien escrita?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿Es reintentar o avisar?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es reintentar o avisar?": {
+      "main": [
+        [
+          {
+            "node": "¿Número de petición bien escrito?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Datos del mensaje",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Número de petición bien escrito?": {
+      "main": [
+        [
+          {
+            "node": "¿Es reintentar?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto de reintentar o avisar mal escrito",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Es reintentar?": {
+      "main": [
+        [
+          {
+            "node": "Reintentar petición",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "¿Remitente para el aviso?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reintentar petición": {
+      "main": [
+        [
+          {
+            "node": "Texto de reintentar",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto reintentar sin servicio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Remitente para el aviso?": {
+      "main": [
+        [
+          {
+            "node": "Pedir aviso de fallo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto sin remitente",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pedir aviso de fallo": {
+      "main": [
+        [
+          {
+            "node": "¿Hay aviso de fallo?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto aviso de fallo sin servicio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Hay aviso de fallo?": {
+      "main": [
+        [
+          {
+            "node": "Enviar aviso de fallo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto aviso de fallo rechazado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enviar aviso de fallo": {
+      "main": [
+        [
+          {
+            "node": "¿Aviso de fallo aceptado?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto aviso de fallo no salió",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Aviso de fallo aceptado?": {
+      "main": [
+        [
+          {
+            "node": "Marcar aviso de fallo",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto aviso de fallo no aceptado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Marcar aviso de fallo": {
+      "main": [
+        [
+          {
+            "node": "Texto aviso de fallo enviado",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto aviso de fallo sin marcar",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto de reintentar o avisar mal escrito": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto de reintentar": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto reintentar sin servicio": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto aviso de fallo rechazado": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto aviso de fallo sin servicio": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto aviso de fallo no salió": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto aviso de fallo no aceptado": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto aviso de fallo enviado": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto aviso de fallo sin marcar": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Baja bien escrita?": {
+      "main": [
+        [
+          {
+            "node": "Cambiar estado del cliente",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto de baja mal escrita",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cambiar estado del cliente": {
+      "main": [
+        [
+          {
+            "node": "Texto de baja",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Texto baja sin servicio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto de baja": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto baja sin servicio": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Texto de baja mal escrita": {
+      "main": [
+        [
+          {
+            "node": "Avisar al operador",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
     "¿Descartar bien escrito?": {
       "main": [
         [
@@ -9757,93 +10637,6 @@
       ]
     },
     "Texto de error armar": {
-      "main": [
-        [
-          {
-            "node": "Avisar al operador",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "¿Es comando baja o reactivar?": {
-      "main": [
-        [
-          {
-            "node": "¿Baja bien escrita?",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Datos del mensaje",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "¿Baja bien escrita?": {
-      "main": [
-        [
-          {
-            "node": "Cambiar estado del cliente",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Texto de baja mal escrita",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Cambiar estado del cliente": {
-      "main": [
-        [
-          {
-            "node": "Texto de baja",
-            "type": "main",
-            "index": 0
-          }
-        ],
-        [
-          {
-            "node": "Texto baja sin servicio",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Texto de baja": {
-      "main": [
-        [
-          {
-            "node": "Avisar al operador",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Texto baja sin servicio": {
-      "main": [
-        [
-          {
-            "node": "Avisar al operador",
-            "type": "main",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "Texto de baja mal escrita": {
       "main": [
         [
           {

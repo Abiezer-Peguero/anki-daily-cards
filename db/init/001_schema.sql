@@ -114,6 +114,12 @@ INSERT INTO mensajes (clave, texto) VALUES
      'Necesitamos el audio de tu contenido'),
     ('contenido_audio_cuerpo',
      'Hola {nombre}. El enlace que enviaste no es de un video de YouTube, y por ahora solo podemos procesar videos de YouTube. Descarga el audio y envíanoslo como archivo adjunto en un correo NUEVO a la dirección desde la que te llegó este (no uses «Responder») y escribe en el asunto el nombre del mazo. Si lo que querías enviar era un video de YouTube, manda el enlace del video.'),
+    ('pedido_fallido_asunto',
+     'No pudimos procesar tu contenido'),
+    ('pedido_fallido_cuerpo',
+     'Hola {nombre}. Por alguna razón no pudimos procesar el audio o video que nos enviaste: «{contenido}». Puede ser por derechos de autor u otra cosa.
+
+Por favor, envíanos otro en un correo NUEVO a la dirección desde la que te llegan tus tarjetas (no uses «Responder») y escribe en el asunto el nombre del mazo.'),
     ('aviso_contenido_asunto',
      'Falta contenido para tus próximas tarjetas'),
     ('aviso_contenido_cuerpo',

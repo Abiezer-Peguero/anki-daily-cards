@@ -352,10 +352,12 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
                 "motivo": "cliente_bloqueado", "mensaje": f"{exc} No cambié nada."}) from exc
 
     @router.post("/clientes/{codigo}/baja")
-    def baja(codigo: CodigoCliente) -> dict[str, Any]:
+    def baja(codigo: CodigoCliente, request: Request) -> dict[str, Any]:
         """`baja <codigo>` (DF3-82): responde `codigo`, `cambio` y `mensaje` (el texto para el operador).
         404 no existe; 409 `cliente_bloqueado`."""
         c = _cambiar_estado(repo.dar_de_baja, codigo)
+        for trabajo in c.trabajos:
+            request.app.state.store.borrar_audio(trabajo)
         quien = f"{c.nombre} ({c.codigo})"
         mensaje = (f"✅ Di de baja a {quien}. No recibirá más tarjetas ni avisos, y no se le escribe nada.\n"
                    f"Peticiones sin procesar descartadas: {c.descartadas}.\n"
@@ -425,6 +427,7 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
         if usada is not None:
             try:
                 store.update(usada, cargado=True)
+                store.borrar_audio(usada)  # una fallida llenada a mano ya no necesita su audio
             except (OSError, KeyError):
                 log.warning("no pude marcar la transcripcion como usada")
                 usada = None
