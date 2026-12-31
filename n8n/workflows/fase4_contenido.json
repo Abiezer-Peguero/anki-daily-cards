@@ -9,7 +9,7 @@
         "downloadAttachments": true,
         "options": {}
       },
-      "id": "179692a8-e02b-4ff4-a7f1-00366f5d152e",
+      "id": "3650378c-e2d6-40d5-a2f8-e0dba4ac7965",
       "name": "Correo del negocio",
       "type": "n8n-nodes-base.emailReadImap",
       "typeVersion": 2.1,
@@ -23,7 +23,7 @@
         "mode": "runOnceForEachItem",
         "jsCode": "// Lo que el servicio necesita de un correo nuevo del buzon del negocio.\nconst j = $input.item.json;\nconst bin = $input.item.binary || {};\nconst de = (typeof j.from === 'string') ? j.from\n  : ((j.from && (j.from.text || (j.from.value && j.from.value[0] && j.from.value[0].address))) || '');\nconst bruta = (j.from && j.from.value && j.from.value[0] && j.from.value[0].address)\n  || ((String(de).match(/<([^>]+)>/) || [])[1]) || String(de);\nconst direccion = String(bruta).trim().toLowerCase();\nconst adjuntos = Object.keys(bin).filter((k) => k.startsWith('attachment_')).map((k) => String((bin[k] && bin[k].fileName) || k).slice(0, 200)).slice(0, 100);\nconst auto = String((j.metadata && j.metadata['auto-submitted']) || '').toLowerCase().replace(/^auto-submitted:\\s*/, '').trim();\nconst automatico = (auto !== '' && auto !== 'no') || /^(mailer-daemon|postmaster|no-?reply)@/.test(direccion);\nconst texto = String(j.textPlain || j.text || '').slice(0, 100000);\nreturn { json: {\n  de: (direccion.includes('@') ? direccion : String(de)).slice(0, 320),\n  asunto: String(j.subject || '').trim().slice(0, 2000),\n  texto,\n  html: texto.trim() ? '' : String(j.textHtml || j.html || '').slice(0, 500000),\n  adjuntos,\n  automatico,\n} };"
       },
-      "id": "1d8d2d2f-3e55-4f32-aed2-7db05ecce769",
+      "id": "8f0a5336-d849-46c7-97d3-942b8b8f2dc8",
       "name": "Datos del correo",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -47,7 +47,7 @@
           }
         }
       },
-      "id": "6b61d960-896d-420f-8427-9c3e62a2deb7",
+      "id": "ef04d5b9-c0cb-4ce1-a7b2-85a1f868ffa8",
       "name": "Revisar base",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -69,7 +69,7 @@
           },
           "conditions": [
             {
-              "id": "43accdee-6557-453c-8dd6-9d77f32a7ba1",
+              "id": "37f7dd0c-1f66-4fc8-a813-1892faf32656",
               "leftValue": "={{ $json.statusCode === 200 }}",
               "operator": {
                 "type": "boolean",
@@ -82,7 +82,7 @@
         },
         "options": {}
       },
-      "id": "9e1de021-3ecd-4d4c-b4fa-563bf93a2b7f",
+      "id": "f37423a8-5dbe-42ea-be6f-1525573699ab",
       "name": "¿Servicio listo?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -102,7 +102,7 @@
           },
           "conditions": [
             {
-              "id": "476d1905-206a-40ad-ab23-053a6c5b03ad",
+              "id": "c9977f8a-89a4-4553-89d6-9c1064843970",
               "leftValue": "={{ $runIndex < 60 }}",
               "operator": {
                 "type": "boolean",
@@ -115,7 +115,7 @@
         },
         "options": {}
       },
-      "id": "529a52ca-7ce1-47e0-a4a5-ded2f8bb8fe9",
+      "id": "686eb2b2-b877-4029-aeaa-2aacb6c9914d",
       "name": "¿Seguir esperando?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -130,7 +130,7 @@
         "amount": 60,
         "unit": "seconds"
       },
-      "id": "3fc9fb8b-aa01-49d0-b773-ba4d0c5aa416",
+      "id": "08da6fcb-ebbc-438b-98cc-c38a7f0b4476",
       "name": "Esperar 1 min",
       "type": "n8n-nodes-base.wait",
       "typeVersion": 1.1,
@@ -138,13 +138,13 @@
         720,
         420
       ],
-      "webhookId": "2eb6aaaa-d271-4fd3-ac55-49f457bfe32b"
+      "webhookId": "0ebdfac8-e8e3-411e-9e90-0e88d20685c5"
     },
     {
       "parameters": {
         "jsCode": "const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\nreturn $('Datos del correo').all().map((i) => ({ json: { texto: ('⚠️ Llegó un correo al buzón del negocio de ' + esc(i.json.de.slice(0, 120))\n  + ': «' + esc((i.json.asunto || '(sin asunto)').slice(0, 150))\n  + '» y el servicio no respondió en 1 hora. No lo procesé: léelo en el buzón (quedó marcado como leído).').slice(0, 3500) } }));"
       },
-      "id": "bef2ef8b-bc72-48e0-8d61-44ae06f1d636",
+      "id": "09cccd6b-7133-4397-bf1c-1e9186c01592",
       "name": "Textos sin servicio",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -157,7 +157,7 @@
       "parameters": {
         "jsCode": "// El servicio ya responde: se retoman los correos tal como se leyeron.\nreturn $('Datos del correo').all().map((i, n) => ({ json: i.json, pairedItem: { item: 0 } }));"
       },
-      "id": "e6867069-7dbc-4b60-b52a-1c0e6ada2d7f",
+      "id": "37800e75-4362-463d-8f8e-c7bc094e35a5",
       "name": "Correos listos",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -174,7 +174,7 @@
         "genericAuthType": "httpHeaderAuth",
         "sendBody": true,
         "specifyBody": "json",
-        "jsonBody": "={{ JSON.stringify($json) }}",
+        "jsonBody": "={{ JSON.stringify(Object.assign({}, $json, { sube_audios: true })) }}",
         "options": {
           "response": {
             "response": {
@@ -184,7 +184,7 @@
           }
         }
       },
-      "id": "211759b3-b6b6-43a9-9f33-6145ae5864b3",
+      "id": "953d9736-6dae-4fee-84d9-047d0eef7b4c",
       "name": "Analizar contenido",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
@@ -199,7 +199,7 @@
         "mode": "runOnceForEachItem",
         "jsCode": "const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n// El texto y las lineas los decide el servicio; aqui solo se escapa para Telegram y cada linea queda lista para copiar.\nconst e = $('Correos listos').item.json;\nconst r = $input.item.json;\nconst b = r && r.statusCode === 200 ? r.body : null;\nif (!b) {\n  return { json: { texto: ('⚠️ Llegó un correo al buzón del negocio de ' + esc(e.de.slice(0, 120)) + ': «' + esc((e.asunto || '(sin asunto)').slice(0, 150))\n    + '» y no pude analizarlo' + (r && r.statusCode ? ' (HTTP ' + r.statusCode + ')' : '') + '. Léelo en el buzón (quedó marcado como leído).').slice(0, 3500), acuse: null } };\n}\nlet cuerpo = String(b.texto || '');\nif (cuerpo.length > 2000) cuerpo = cuerpo.slice(0, 2000) + '…';\nconst lineas = (b.comandos || []).map((c) => '<code>' + esc(c) + '</code>').join('\\n');\nreturn { json: { texto: esc(cuerpo) + (lineas ? '\\n' + lineas : ''), acuse: b.acuse || null } };"
       },
-      "id": "61461fc3-37f6-4ebf-bf6f-a1215ba9642d",
+      "id": "e27d7642-4d0c-4d15-8763-f8a11a829c45",
       "name": "Datos del aviso",
       "type": "n8n-nodes-base.code",
       "typeVersion": 2,
@@ -210,16 +210,87 @@
     },
     {
       "parameters": {
+        "jsCode": "// Un item por cada audio adjunto que el servicio quiere recibir (DF3-86). Los archivos solo estan en los items del buzon.\nconst correos = $('Correo del negocio').all();\nconst salida = [];\n$input.all().forEach((item, n) => {\n  const r = item.json;\n  const subir = (r && r.statusCode === 200 && r.body && r.body.subir) || [];\n  const bin = (correos[n] && correos[n].binary) || {};\n  const claves = Object.keys(bin).filter((k) => k.startsWith('attachment_'));\n  const nombres = $('Datos del correo').all()[n].json.adjuntos;\n  for (const s of subir) {\n    const k = claves[s.indice];\n    if (k === undefined) continue;\n    salida.push({ json: { cliente: s.cliente, mazo: s.mazo, linea: s.linea, nombre: nombres[s.indice] },\n      binary: { data: Object.assign({}, bin[k], { fileName: nombres[s.indice] }) }, pairedItem: { item: n } });\n  }\n});\nreturn salida;"
+      },
+      "id": "329e92b5-746b-489c-8ccc-24c7239e021b",
+      "name": "Audios del correo",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1440,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://host.docker.internal:8000/contenido/audio",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            },
+            {
+              "name": "cliente",
+              "value": "={{ $json.cliente }}"
+            },
+            {
+              "name": "mazo",
+              "value": "={{ $json.mazo }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true
+            }
+          }
+        }
+      },
+      "id": "929eac5b-742b-46b1-9c88-d7d6ec0929a5",
+      "name": "Subir audio",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1680,
+        460
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const esc = (s) => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n// La respuesta de cada audio subido, lista para Telegram. Si no llego al servicio, queda la linea para pedirlo a mano.\nconst a = $('Audios del correo').all()[$itemIndex].json;\nconst r = $input.item.json;\nconst b = r && r.statusCode === 200 ? r.body : null;\nlet texto;\nlet comandos;\nif (b) {\n  texto = String(b.texto || '').slice(0, 2000);\n  comandos = b.comandos || [];\n} else {\n  texto = '⚠️ No pude pedir el audio «' + a.nombre + '» de ' + a.cliente + (r && r.statusCode ? ' (HTTP ' + r.statusCode + ')' : '')\n    + '. Guárdalo en data\\\\inbox como ' + a.linea.split(' ')[0] + ' y manda al bot la línea de abajo.';\n  comandos = [a.linea];\n}\nconst lineas = comandos.map((c) => '<code>' + esc(c) + '</code>').join('\\n');\nreturn { json: { texto: esc(texto) + (lineas ? '\\n' + lineas : '') } };"
+      },
+      "id": "31aabc0e-1a3e-4f38-9a83-71b7bad0c172",
+      "name": "Datos del audio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1920,
+        460
+      ]
+    },
+    {
+      "parameters": {
         "assignments": {
           "assignments": [
             {
-              "id": "9ff6db34-b71b-447a-a3f4-5c5c8367a6b5",
+              "id": "a517a642-2505-4ae9-b922-7d58ea0ef1f8",
               "name": "chat_id",
               "value": "REEMPLAZAR_CON_TU_CHAT_ID",
               "type": "string"
             },
             {
-              "id": "18303745-0c71-46d6-b08f-f260d3e73b99",
+              "id": "caef3805-bba1-45d8-a898-68c322df21d4",
               "name": "texto",
               "value": "={{ $json.texto }}",
               "type": "string"
@@ -228,7 +299,7 @@
         },
         "options": {}
       },
-      "id": "8d528e96-ea11-48b1-838a-68e6ff770341",
+      "id": "2e523f1f-ea76-43c9-84ca-6b970b409219",
       "name": "Chat del operador",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -248,7 +319,7 @@
           "parse_mode": "HTML"
         }
       },
-      "id": "b4740f4b-afcd-4010-b4ed-741c6cc2a9fd",
+      "id": "c525f984-dd81-41fd-bb26-4d19b26ec037",
       "name": "Avisar contenido",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
@@ -268,7 +339,7 @@
           },
           "conditions": [
             {
-              "id": "4e79318f-4d3f-4713-a3ba-3ee396860aea",
+              "id": "0a731071-d089-44ae-8107-7f2062e9e15c",
               "leftValue": "={{ !!$json.acuse }}",
               "operator": {
                 "type": "boolean",
@@ -281,7 +352,7 @@
         },
         "options": {}
       },
-      "id": "f183a8cd-2be2-49e3-b8ff-89e6fb134b11",
+      "id": "0fcd3078-a55d-49c8-a76e-e7ec1a718598",
       "name": "¿Hay acuse?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -295,7 +366,7 @@
         "assignments": {
           "assignments": [
             {
-              "id": "3d11d916-153a-4f85-9d07-b47478b589ad",
+              "id": "24d64722-1642-454a-a5e5-583e6fb53348",
               "name": "remitente",
               "value": "Nombre del negocio <REEMPLAZAR_CON_EL_CORREO_DEL_NEGOCIO>",
               "type": "string"
@@ -304,7 +375,7 @@
         },
         "options": {}
       },
-      "id": "42b87735-c871-42ee-863a-b126656cb4fa",
+      "id": "73525a24-247b-4ea3-9b76-37c956d45cfb",
       "name": "Remitente del correo",
       "type": "n8n-nodes-base.set",
       "typeVersion": 3.4,
@@ -324,7 +395,7 @@
           },
           "conditions": [
             {
-              "id": "4a305257-31f6-46c2-a98d-f2a831df8501",
+              "id": "0dfad65b-1551-4ac7-a5df-9e7b7db1808f",
               "leftValue": "={{ !$json.remitente.includes('REEMPLAZAR') }}",
               "operator": {
                 "type": "boolean",
@@ -337,7 +408,7 @@
         },
         "options": {}
       },
-      "id": "7bba27da-8324-4fa1-834f-18db2cf6a546",
+      "id": "6e44d27d-3d8b-49e7-8092-b244bb7e829f",
       "name": "¿Remitente configurado?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -358,7 +429,7 @@
           "replyTo": "={{ $('Datos del aviso').item.json.acuse.soporte || '' }}"
         }
       },
-      "id": "ca58cd2f-836a-452a-a1f0-ec948dc62b5d",
+      "id": "b28ce04f-1bfe-4723-88c7-631a02bd807b",
       "name": "Enviar acuse",
       "type": "n8n-nodes-base.emailSend",
       "typeVersion": 2.1,
@@ -379,7 +450,7 @@
           },
           "conditions": [
             {
-              "id": "633e447e-4d58-4739-a2e3-1213e1c36d96",
+              "id": "36caff71-711c-4f9d-9168-3c738f9c8b61",
               "leftValue": "={{ Array.isArray($json.accepted) && $json.accepted.length > 0 }}",
               "operator": {
                 "type": "boolean",
@@ -392,7 +463,7 @@
         },
         "options": {}
       },
-      "id": "efa018a1-b1b2-434d-8653-44fdb056ca3e",
+      "id": "9c03b16d-ce38-4f14-b531-5a35e1a1a951",
       "name": "¿Acuse aceptado?",
       "type": "n8n-nodes-base.if",
       "typeVersion": 2.2,
@@ -412,7 +483,7 @@
           "parse_mode": "HTML"
         }
       },
-      "id": "c01eb3c7-90b6-4a38-b082-f6b54eeb3cb0",
+      "id": "ed1d98e9-2eb0-4333-8688-b1670dcf7074",
       "name": "Avisar sin remitente",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
@@ -432,7 +503,7 @@
           "parse_mode": "HTML"
         }
       },
-      "id": "e31ae19f-ad6b-45b9-a42b-76e6a06c87a5",
+      "id": "27a35bec-1450-4e57-9d23-105bc8ae7cca",
       "name": "Avisar acuse no salió",
       "type": "n8n-nodes-base.telegram",
       "typeVersion": 1.2,
@@ -550,6 +621,44 @@
         [
           {
             "node": "Datos del aviso",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Audios del correo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Audios del correo": {
+      "main": [
+        [
+          {
+            "node": "Subir audio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Subir audio": {
+      "main": [
+        [
+          {
+            "node": "Datos del audio",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Datos del audio": {
+      "main": [
+        [
+          {
+            "node": "Chat del operador",
             "type": "main",
             "index": 0
           }

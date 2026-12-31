@@ -11,9 +11,11 @@ from __future__ import annotations
 
 import logging
 import os
+import shutil
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from pathlib import Path as Ruta
 from typing import Annotated, Any
 
 import psycopg
@@ -23,7 +25,7 @@ from pydantic import BaseModel, Field
 from anki_pipeline import config
 from anki_pipeline.decks import resolve_deck
 from service import antivirus, links, pipeline, repo, settings
-from service.jobs import FAILED, SUCCEEDED, JobStore
+from service.jobs import FAILED, SUCCEEDED, Job, JobStore
 from service.negocio import _base_o_503
 from service.security import require_api_key
 from service.worker import Worker
@@ -76,27 +78,82 @@ def crear_peticion(
     antivirus.ensure_ready()
     deck = resolve_deck(deck)[0]
 
-    def fallo(job_id: str | None) -> bool:
-        job = store.get(job_id) if job_id else None
-        return job is None or job.status == FAILED
-
     nuevo = None
     try:
         with _base_o_503(), connect() as conn:
-            p = repo.crear_pedido(conn, codigo=cliente, enlace=url, deck_alias=deck, reintentable=fallo,
+            p = repo.crear_pedido(conn, codigo=cliente, enlace=url, deck_alias=deck, reintentable=store.fallo,
                                   limite_diario=limite_diario)
             job = store.create("descargar", client_ref=p.codigo, language=language, deck=deck,
                                n_sentences=n_sentences, input_file=pipeline.DOWNLOAD_AUDIO_NAME)
             nuevo = job.job_id
             (store.job_dir(nuevo) / pipeline.LINK_FILE).write_text(url, encoding="utf-8")
             repo.guardar_trabajo_pedido(conn, p.pedido_id, nuevo)
-            delante = repo.pedido_tiene_delante(conn, p.pedido_id)
+            delante = repo.pedido_tiene_delante(conn, p.pedido_id, store.fallo)
     except BaseException:  # la base no confirmo: el trabajo no debe quedar suelto
         if nuevo:
             store.discard(nuevo)
         raise
     worker.submit(nuevo)
     return Peticion(p, nuevo, delante)
+
+
+def crear_peticion_audio(
+    connect: Callable[[], AbstractContextManager[psycopg.Connection]], store: JobStore, worker: Worker, *,
+    archivo: Ruta, nombre: str, huella: str, cliente: str, deck: str, n_sentences: int | None = None,
+    limite_diario: int | None = None,
+) -> Peticion:
+    """Como `crear_peticion`, para un audio adjunto (DF3-86). `archivo` es la copia temporal, que se mueve al trabajo;
+    `huella` es su sha256 (el mismo audio no entra dos veces, salvo que su transcripcion fallara).
+
+    Lanza AntivirusError, ValueError (mazo), ClienteNoExiste, ClienteNoActivo, PedidoRepetido, LimiteDiario o
+    HTTPException 503 (base). Ningun error guarda nada."""
+    antivirus.ensure_ready()
+    deck = resolve_deck(deck)[0]
+    base, extension = os.path.splitext(nombre)
+    extension = extension.lower()
+
+    nuevo = None
+    try:
+        with _base_o_503(), connect() as conn:
+            p = repo.crear_pedido(conn, codigo=cliente, enlace=f"audio:{huella}", deck_alias=deck, reintentable=store.fallo,
+                                  limite_diario=limite_diario, origen="audio", titulo=nombre)
+            job = store.create("adjunto", client_ref=p.codigo, language="en", deck=deck, n_sentences=n_sentences,
+                               input_file=f"entrada{extension}",
+                               source_name=links.build_source_name(base, p.codigo, suffix=extension))
+            nuevo = job.job_id
+            shutil.move(archivo, store.job_dir(nuevo) / job.input_file)
+            repo.guardar_trabajo_pedido(conn, p.pedido_id, nuevo)
+            delante = repo.pedido_tiene_delante(conn, p.pedido_id, store.fallo)
+    except BaseException:  # la base no confirmo: el trabajo no debe quedar suelto
+        if nuevo:
+            store.discard(nuevo)
+        raise
+    worker.submit(nuevo)
+    return Peticion(p, nuevo, delante)
+
+
+def _cabeza(p: repo.Pedido) -> str:
+    return f"Petición {p.pedido_id} de {_quien(p)}, mazo {_mazo(p.deck_alias)}."
+
+
+def _mensaje_de_fallo(p: repo.Pedido, motivo: str) -> str:
+    es_audio = (p.enlace or "").startswith("audio:")
+    que_hacer = "Pide al cliente que reenvíe el audio" if es_audio else "Vuelve a mandar el enlace"
+    mensaje = f"❌ {_cabeza(p)} Falló: {motivo} {que_hacer} o escribe: descartar {p.pedido_id}"
+    if p.enlace and not es_audio:  # la linea lista para reenviar: con las que se piden solas el operador no la tiene a mano
+        mensaje += f"\nPara reenviarlo, manda al bot:\n{p.enlace} {p.codigo} {p.deck_alias} {settings.CLIENT_SENTENCES}"
+    return mensaje
+
+
+def avisar_fallo(connect: Callable[[], AbstractContextManager[psycopg.Connection]], avisar: Callable[[str], None],
+                 job: Job) -> None:
+    """Avisa al operador en cuanto falla la transcripcion de una peticion (DF3-87), sin esperar al resumen."""
+    if job.kind not in ("descargar", "adjunto"):
+        return
+    with connect() as conn:
+        p = repo.pedido_del_trabajo(conn, job.job_id)
+    if p is not None:
+        avisar(_mensaje_de_fallo(p, job.error or "sin detalle"))
 
 
 def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection]]) -> APIRouter:
@@ -133,10 +190,10 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
     @router.get("/turno")
     def en_turno(request: Request) -> dict[str, Any]:
         """Solo lectura. Salen las que les toca (ya transcritas) y las fallidas; las demas esperan."""
-        with _base_o_503(), connect() as conn:
-            pedidos = repo.pedidos_en_turno(conn)
-            en_cola = repo.pedidos_en_cola(conn)
         store: JobStore = request.app.state.store
+        with _base_o_503(), connect() as conn:
+            pedidos = repo.pedidos_en_turno(conn, store.fallo)
+            en_cola = repo.pedidos_en_cola(conn)
         # una descarga fallida se informa aunque todavia no le toque: el operador tiene que reenviar o descartar
         turno = {p.pedido_id for p in pedidos}
         for p in en_cola:
@@ -148,16 +205,12 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             job = store.get(p.trabajo) if p.trabajo else None
             base = {"pedido_id": p.pedido_id, "codigo": p.codigo, "nombre": p.nombre, "deck": p.deck_alias,
                     "job_id": p.trabajo, "pie": _pie(p)}
-            cabeza = f"Petición {p.pedido_id} de {_quien(p)}, mazo {_mazo(p.deck_alias)}."
             if job is None or job.status == FAILED:
                 motivo = (job.error if job else None) or "no encuentro su trabajo"
-                mensaje = f"❌ {cabeza} Falló: {motivo} Vuelve a mandar el enlace o escribe: descartar {p.pedido_id}"
-                if p.enlace:  # la linea lista para reenviar: con las que se piden solas el operador no la tiene a mano
-                    mensaje += f"\nPara reenviarlo, manda al bot:\n{p.enlace} {p.codigo} {p.deck_alias} {settings.CLIENT_SENTENCES}"
-                salida.append({**base, "estado": "fallido", "archivo": None, "mensaje": mensaje})
+                salida.append({**base, "estado": "fallido", "archivo": None, "mensaje": _mensaje_de_fallo(p, motivo)})
             elif job.status == SUCCEEDED:
                 nombre = os.path.splitext(job.source_name or f"{p.codigo}__audio")[0]
-                salida.append({**base, "estado": "listo", "archivo": f"{nombre}.txt", "mensaje": cabeza})
+                salida.append({**base, "estado": "listo", "archivo": f"{nombre}.txt", "mensaje": _cabeza(p)})
         return {"pedidos": salida}
 
     @router.post("/{numero}/entregado")
@@ -165,7 +218,7 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
         store: JobStore = request.app.state.store
         try:
             with _base_o_503(), connect() as conn:
-                fila = next((p for p in repo.pedidos_en_turno(conn) if p.pedido_id == numero), None)
+                fila = next((p for p in repo.pedidos_en_turno(conn, store.fallo) if p.pedido_id == numero), None)
                 job = store.get(fila.trabajo) if fila and fila.trabajo else None
                 titulo = os.path.splitext(job.source_name)[0] if job and job.source_name else None
                 repo.marcar_pedido_entregado(conn, numero, titulo)

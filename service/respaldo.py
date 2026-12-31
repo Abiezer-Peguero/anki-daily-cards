@@ -217,7 +217,7 @@ def avisar(texto: str, cliente: Callable[[str], telegram.TelegramClient] = teleg
     try:
         _con_telegram(lambda c, chat: c.send_message(chat, texto), cliente)
     except (telegram.TelegramError, settings.ConfigError) as exc:
-        log.warning("respaldo: no se pudo avisar al operador: %s", exc)
+        log.warning("no se pudo avisar al operador: %s", exc)
 
 
 # ------------------------------------------------------------------ vigilante

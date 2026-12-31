@@ -241,7 +241,7 @@ def _pedir_lote(
         with connect() as conn:
             if cliente_id is None:
                 cliente_id = repo.id_por_codigo(conn, codigo or "")
-            lote = repo.siguiente_lote(conn, cliente_id, hoy=hoy, reparto=reparto, clase=clase)
+            lote = repo.siguiente_lote(conn, cliente_id, hoy=hoy, reparto=reparto, clase=clase, fallido=store.fallo)
             if lote is not None:
                 lote = _asegurar_apkg(conn, store, lote, creados)
             motivo = None if lote is not None else repo.motivo_sin_lote(conn, cliente_id, hoy=hoy, reparto=reparto)
@@ -408,7 +408,7 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
             with _base_o_503(), connect() as conn:
                 carga = repo.cargar_contenido(
                     conn, codigo=codigo, titulo=titulo or "oraciones", deck_alias=mazo,
-                    pares=[(p.english, p.spanish) for p in pares], pedido=numero)
+                    pares=[(p.english, p.spanish) for p in pares], pedido=numero, fallido=request.app.state.store.fallo)
         except repo.PedidoNoExiste as exc:
             raise HTTPException(status_code=404, detail={"motivo": "pedido_no_existe", "mensaje": str(exc)}) from exc
         except repo.ClienteNoExiste as exc:
@@ -503,12 +503,12 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
         return {"fecha": dia.isoformat(), "dia_habil": True, "lotes": lotes, "sin_lote": sin_lote}
 
     @router.get("/avisos/contenido")
-    def avisos_de_contenido() -> dict[str, Any]:
+    def avisos_de_contenido(request: Request) -> dict[str, Any]:
         """Viernes y sabado (DF3-75): a quien le falta contenido para su proximo envio. Solo lectura. Cada aviso trae
         `operador` (el texto para el operador) y, si al cliente hay que escribirle (no le quedan enlaces por procesar),
         `correo` con `email`, `asunto`, `texto` y `soporte`; si no, `correo: null`."""
         with _base_o_503(), connect() as conn:
-            avisos = repo.avisos_de_contenido(conn, config.DECKS)
+            avisos = repo.avisos_de_contenido(conn, config.DECKS, fallido=request.app.state.store.fallo)
         return {"avisos": [{
             "codigo": a.codigo, "nombre": a.nombre, "semana": a.semana.isoformat(),
             "operador": f"{a.nombre} ({a.codigo}): " + "; ".join(a.detalle)

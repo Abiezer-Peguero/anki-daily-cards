@@ -227,6 +227,12 @@ def activos_con_codigo(conn: psycopg.Connection[Any]) -> list[tuple[int, str]]:
 
 
 # ------------------------------------------------------------------ contenidos y oraciones
+# Una peticion (DF3-69, DF3-86) es contenido que espera sus oraciones: un enlace, o un audio adjunto (lleva su huella
+# en `enlace`).
+ES_PEDIDO = "(origen = 'enlace' OR (origen = 'audio' AND enlace IS NOT NULL))"
+ES_PEDIDO_C = "(c.origen = 'enlace' OR (c.origen = 'audio' AND c.enlace IS NOT NULL))"
+
+
 def crear_contenido(
     conn: psycopg.Connection[Any], *, cliente_id: int | None, titulo: str, origen: str, deck_alias: str,
     enlace: str | None = None,
@@ -318,6 +324,7 @@ class Carga:
 def cargar_contenido(
     conn: psycopg.Connection[Any], *, codigo: str | None, titulo: str, deck_alias: str,
     pares: Sequence[tuple[str, str]], pedido: int | None = None,
+    fallido: Callable[[str | None], bool] | None = None,
 ) -> Carga:
     """Deja un contenido nuevo, con sus oraciones, al final de la cola de un cliente (`codigo`) o como contenido de
     clase (`codigo=None`). Todo o nada. No genera lotes ni audio: eso pasa el dia que toca.
@@ -378,17 +385,17 @@ def cargar_contenido(
         conn.execute("UPDATE contenidos SET deck_alias = %s WHERE id = %s", (deck_alias, contenido_id))
     n = cargar_oraciones(conn, contenido_id, pares)
     if cli is not None:
-        mazos = _mazos(conn, cli["id"])
+        mazos = _mazos(conn, cli["id"], fallido)
         del_mazo = next(m.disponibles for m in mazos if m.deck_alias == deck_alias)
         primero = next((m for m in mazos if m.disponibles >= por_lote or m.pedidos), None)
         mazo_antes = primero.deck_alias if primero is not None and primero.deck_alias != deck_alias else None
         dia = _hoy(conn)
         sale_hoy = (aviso is None and es_dia_de_envio(dia) and not _tiene_envio_de_la_semana(conn, cli["id"], dia)
-                    and bool(_partes_semanales(conn, cli["id"], por_lote)))
+                    and bool(_partes_semanales(conn, cli["id"], por_lote, fallido)))
     abierta = None
     if cli is not None and peticion is None:
         fila = conn.execute(
-            "SELECT id FROM contenidos WHERE cliente_id = %s AND origen = 'enlace' AND estado = 'procesando' ORDER BY id LIMIT 1",
+            f"SELECT id FROM contenidos WHERE cliente_id = %s AND {ES_PEDIDO} AND estado = 'procesando' ORDER BY id LIMIT 1",
             (cli["id"],)).fetchone()
         abierta = fila["id"] if fila else None
 
@@ -433,7 +440,7 @@ def _pedido_pendiente(conn: psycopg.Connection[Any], pedido_id: int, cliente_id:
     if not 0 < pedido_id < 2**62:
         return None
     return conn.execute(
-        "SELECT id, cliente_id, trabajo, recibido_en FROM contenidos WHERE id = %s AND origen = 'enlace' "
+        f"SELECT id, cliente_id, trabajo, recibido_en FROM contenidos WHERE id = %s AND {ES_PEDIDO} "
         "AND estado IN ('en_cola', 'procesando') AND (%s::integer IS NULL OR cliente_id = %s::integer) FOR UPDATE",
         (pedido_id, cliente_id, cliente_id),
     ).fetchone()
@@ -442,13 +449,17 @@ def _pedido_pendiente(conn: psycopg.Connection[Any], pedido_id: int, cliente_id:
 def crear_pedido(
     conn: psycopg.Connection[Any], *, codigo: str, enlace: str, deck_alias: str,
     reintentable: Callable[[str | None], bool], limite_diario: int | None = None,
+    origen: str = "enlace", titulo: str | None = None,
 ) -> Pedido:
     """Deja el enlace de un cliente en su cola, sin oraciones (estado 'en_cola').
 
     El mismo enlace del mismo cliente se rechaza (PedidoRepetido), salvo que `reintentable(job_id)` diga que su
     descarga fallo: entonces se usa la misma peticion. Lanza ClienteNoExiste o ClienteNoActivo.
-    Con `limite_diario` (E4) no entra un enlace nuevo si hoy ya entraron esos (LimiteDiario); cuentan todos los
-    de hoy, tambien los que pidio el operador y los descartados.
+    Con `limite_diario` (E4) no entra una peticion nueva si hoy ya entraron esas (LimiteDiario); cuentan todas las
+    de hoy, enlaces y audios, tambien las que pidio el operador y las descartadas.
+
+    Con `origen='audio'` (DF3-86) la peticion es un audio adjunto: `enlace` lleva su huella (`audio:<sha256>`) y
+    `titulo` el nombre del archivo.
     """
     cli = conn.execute(
         "SELECT id, codigo, nombre, estado FROM clientes WHERE codigo = %s FOR UPDATE", (codigo.strip().lower(),)
@@ -458,27 +469,27 @@ def crear_pedido(
     if cli["estado"] != "activo":
         raise ClienteNoActivo(f"Ese cliente está {cli['estado']}.")
     previa = conn.execute(
-        "SELECT id, estado, trabajo FROM contenidos WHERE cliente_id = %s AND origen = 'enlace' AND enlace = %s "
-        "AND estado <> 'descartado' ORDER BY id LIMIT 1", (cli["id"], enlace)
+        "SELECT id, estado, trabajo FROM contenidos WHERE cliente_id = %s AND origen = %s AND enlace = %s "
+        "AND estado <> 'descartado' ORDER BY id LIMIT 1", (cli["id"], origen, enlace)
     ).fetchone()
     if previa is None:
-        if limite_diario is not None and _enlaces_de_hoy(conn, cli["id"]) >= limite_diario:
-            raise LimiteDiario(f"Ya lleva {limite_diario} enlaces hoy.")
+        if limite_diario is not None and _peticiones_de_hoy(conn, cli["id"]) >= limite_diario:
+            raise LimiteDiario(f"Ya lleva {limite_diario} enlaces o audios hoy.")
         pedido_id = crear_contenido(
-            conn, cliente_id=cli["id"], titulo=enlace[:200], origen="enlace", enlace=enlace, deck_alias=deck_alias)
+            conn, cliente_id=cli["id"], titulo=(titulo or enlace)[:200], origen=origen, enlace=enlace, deck_alias=deck_alias)
     elif previa["estado"] == "en_cola" and reintentable(previa["trabajo"]):
         pedido_id = previa["id"]
         conn.execute("UPDATE contenidos SET deck_alias = %s WHERE id = %s", (deck_alias, pedido_id))
     else:
-        raise PedidoRepetido(f"Ese enlace ya lo pidió {cli['nombre']} ({cli['codigo']}): petición {previa['id']}.")
+        raise PedidoRepetido(f"Ese {origen} ya lo pidió {cli['nombre']} ({cli['codigo']}): petición {previa['id']}.")
     vencido = not esta_cubierto(_vence_el(conn, cli["id"]), _hoy(conn))
     return Pedido(pedido_id, cli["codigo"], cli["nombre"], deck_alias, None, vencido, enlace)
 
 
-def _enlaces_de_hoy(conn: psycopg.Connection[Any], cliente_id: int) -> int:
-    """Peticiones por enlace que entraron hoy (dia del negocio) para ese cliente."""
+def _peticiones_de_hoy(conn: psycopg.Connection[Any], cliente_id: int) -> int:
+    """Peticiones (enlaces y audios) que entraron hoy (dia del negocio) para ese cliente."""
     return conn.execute(
-        "SELECT count(*) AS n FROM contenidos WHERE cliente_id = %s AND origen = 'enlace' "
+        f"SELECT count(*) AS n FROM contenidos WHERE cliente_id = %s AND {ES_PEDIDO} "
         "AND (recibido_en AT TIME ZONE %s)::date = (now() AT TIME ZONE %s)::date",
         (cliente_id, ZONA_NEGOCIO, ZONA_NEGOCIO),
     ).fetchone()["n"]
@@ -512,9 +523,11 @@ def _mazo_en_curso(conn: psycopg.Connection[Any], cliente_id: int) -> str | None
     return fila["deck_alias"] if fila else None
 
 
-def _mazos(conn: psycopg.Connection[Any], cliente_id: int) -> list[_Mazo]:
+def _mazos(conn: psycopg.Connection[Any], cliente_id: int,
+           fallido: Callable[[str | None], bool] | None = None) -> list[_Mazo]:
     """Los mazos propios del cliente con algo por enviar o por procesar, en el orden en que les toca: primero el que se
-    viene enviando (mientras pueda seguir) y los demas por orden de llegada."""
+    viene enviando (mientras pueda seguir) y los demas por orden de llegada. Una peticion sin entregar cuya
+    transcripcion fallo (`fallido`, por su trabajo) no cuenta: no frena el .txt, el envio ni el aviso (DF3-88)."""
     mazos: dict[str, _Mazo] = {}
 
     def de(alias: str, llegada: tuple[datetime, int]) -> _Mazo:
@@ -526,17 +539,20 @@ def _mazos(conn: psycopg.Connection[Any], cliente_id: int) -> list[_Mazo]:
         if c["total"] and c["entregadas"] < c["total"]:
             de(c["deck_alias"], (c["recibido_en"], c["id"])).pendientes.append((c["id"], c["entregadas"], c["total"]))
     for p in conn.execute(
-        "SELECT id, deck_alias, estado, trabajo, recibido_en, enlace FROM contenidos WHERE cliente_id = %s AND origen = 'enlace' "
+        f"SELECT id, deck_alias, estado, trabajo, recibido_en, enlace FROM contenidos WHERE cliente_id = %s AND {ES_PEDIDO} "
         "AND estado IN ('en_cola', 'procesando') ORDER BY recibido_en, id", (cliente_id,)):
+        if fallido is not None and p["estado"] == "en_cola" and fallido(p["trabajo"]):
+            continue
         de(p["deck_alias"], (p["recibido_en"], p["id"])).pedidos.append(p)
     actual = _mazo_en_curso(conn, cliente_id)
     return sorted(mazos.values(), key=lambda m: (m.deck_alias != actual, m.primero))
 
 
-def _pedido_en_turno(conn: psycopg.Connection[Any], cliente_id: int, por_envio: int) -> dict[str, Any] | None:
+def _pedido_en_turno(conn: psycopg.Connection[Any], cliente_id: int, por_envio: int,
+                     fallido: Callable[[str | None], bool] | None = None) -> dict[str, Any] | None:
     """La peticion cuyo .txt toca mandar ahora, o None. Sale de uno en uno: nada mientras haya otra esperando sus
     oraciones; y solo del mazo en turno cuando a ese mazo le falta para un envio completo (DF3-75, DF3-76)."""
-    mazos = _mazos(conn, cliente_id)
+    mazos = _mazos(conn, cliente_id, fallido)
     if any(p["estado"] == "procesando" for m in mazos for p in m.pedidos):
         return None
     for m in mazos:
@@ -547,18 +563,30 @@ def _pedido_en_turno(conn: psycopg.Connection[Any], cliente_id: int, por_envio: 
     return None
 
 
-def pedido_tiene_delante(conn: psycopg.Connection[Any], pedido_id: int) -> bool:
-    return all(p.pedido_id != pedido_id for p in pedidos_en_turno(conn))
+def pedido_tiene_delante(conn: psycopg.Connection[Any], pedido_id: int,
+                         fallido: Callable[[str | None], bool] | None = None) -> bool:
+    return all(p.pedido_id != pedido_id for p in pedidos_en_turno(conn, fallido))
 
 
-def pedidos_en_turno(conn: psycopg.Connection[Any]) -> list[Pedido]:
+def pedido_del_trabajo(conn: psycopg.Connection[Any], job_id: str) -> Pedido | None:
+    """La peticion que espera ese trabajo, o None (no es de una peticion, o ya se descarto)."""
+    f = conn.execute(
+        "SELECT c.id, cl.codigo, cl.nombre, c.deck_alias, c.trabajo, c.enlace FROM contenidos c JOIN clientes cl "
+        f"ON cl.id = c.cliente_id WHERE c.trabajo = %s AND {ES_PEDIDO_C} AND c.estado = 'en_cola'", (job_id,)).fetchone()
+    if f is None:
+        return None
+    return Pedido(f["id"], f["codigo"], f["nombre"], f["deck_alias"], f["trabajo"], enlace=f["enlace"])
+
+
+def pedidos_en_turno(conn: psycopg.Connection[Any],
+                     fallido: Callable[[str | None], bool] | None = None) -> list[Pedido]:
     """Peticiones a las que les toca: aun no entregadas al operador (una por cliente como mucho)."""
     filas = conn.execute(
         "SELECT DISTINCT cl.id, cl.codigo, cl.nombre, cl.oraciones_por_lote FROM clientes cl JOIN contenidos c "
-        "ON c.cliente_id = cl.id WHERE c.origen = 'enlace' AND c.estado = 'en_cola'").fetchall()
+        f"ON c.cliente_id = cl.id WHERE {ES_PEDIDO_C} AND c.estado = 'en_cola'").fetchall()
     salida = []
     for cli in filas:
-        p = _pedido_en_turno(conn, cli["id"], cli["oraciones_por_lote"])
+        p = _pedido_en_turno(conn, cli["id"], cli["oraciones_por_lote"], fallido)
         if p is not None and p["trabajo"] is not None:
             salida.append((p["recibido_en"], p["id"], Pedido(
                 p["id"], cli["codigo"], cli["nombre"], p["deck_alias"], p["trabajo"], enlace=p["enlace"])))
@@ -570,7 +598,7 @@ def pedidos_en_cola(conn: psycopg.Connection[Any]) -> list[Pedido]:
     filas = conn.execute(
         "SELECT c.id, c.deck_alias, c.trabajo, c.enlace, cl.codigo, cl.nombre FROM contenidos c "
         "JOIN clientes cl ON cl.id = c.cliente_id "
-        "WHERE c.origen = 'enlace' AND c.estado = 'en_cola' AND c.trabajo IS NOT NULL ORDER BY c.recibido_en, c.id").fetchall()
+        f"WHERE {ES_PEDIDO_C} AND c.estado = 'en_cola' AND c.trabajo IS NOT NULL ORDER BY c.recibido_en, c.id").fetchall()
     return [Pedido(f["id"], f["codigo"], f["nombre"], f["deck_alias"], f["trabajo"], enlace=f["enlace"]) for f in filas]
 
 
@@ -605,7 +633,8 @@ def _queda_contenido_propio(conn: psycopg.Connection[Any], cliente_id: int, cont
 
 # ------------------------------------------------------------------ lotes
 def siguiente_lote(
-    conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None, reparto: bool = False, clase: bool = False
+    conn: psycopg.Connection[Any], cliente_id: int, hoy: date | None = None, reparto: bool = False, clase: bool = False,
+    fallido: Callable[[str | None], bool] | None = None,
 ) -> Lote | None:
     """Genera el siguiente envio del cliente (estado 'generado') o devuelve None si no toca ninguno.
 
@@ -637,7 +666,7 @@ def siguiente_lote(
     else:
         if reparto and _tiene_envio_de_la_semana(conn, cliente_id, dia):
             return None
-        partes = _partes_semanales(conn, cliente_id, cli["oraciones_por_lote"])
+        partes = _partes_semanales(conn, cliente_id, cli["oraciones_por_lote"], fallido)
     if not partes:
         return None
     numero = conn.execute(
@@ -655,9 +684,10 @@ def siguiente_lote(
     return _cargar_lote(conn, ids[0], ya_generado=False)
 
 
-def _partes_semanales(conn: psycopg.Connection[Any], cliente_id: int, por_envio: int) -> list[tuple[int, int, int]]:
+def _partes_semanales(conn: psycopg.Connection[Any], cliente_id: int, por_envio: int,
+                      fallido: Callable[[str | None], bool] | None = None) -> list[tuple[int, int, int]]:
     """Las partes del envio semanal: del primer mazo que alcanza. Un mazo anterior con enlaces por procesar se espera."""
-    for m in _mazos(conn, cliente_id):
+    for m in _mazos(conn, cliente_id, fallido):
         partes = repartir(m.pendientes, por_envio)
         if partes:
             return partes
@@ -1170,7 +1200,7 @@ def dar_de_baja(conn: psycopg.Connection[Any], codigo: str) -> CambioDeEstado:
     if cli["estado"] == "cancelado":
         return CambioDeEstado(cli["codigo"], cli["nombre"], cambio=False)
     descartadas = conn.execute(
-        "UPDATE contenidos SET estado = 'descartado' WHERE cliente_id = %s AND origen = 'enlace' "
+        f"UPDATE contenidos SET estado = 'descartado' WHERE cliente_id = %s AND {ES_PEDIDO} "
         "AND estado IN ('en_cola', 'procesando')", (cli["id"],)).rowcount
     conn.execute("UPDATE clientes SET estado = 'cancelado' WHERE id = %s", (cli["id"],))
     guardadas = sum(total - entregadas for m in _mazos(conn, cli["id"]) for _, entregadas, total in m.pendientes)
@@ -1379,7 +1409,8 @@ def _detalle_de_contenido(mazos: list[_Mazo], por_envio: int, nombres: dict[str,
             for m in mazos if 0 < m.disponibles < por_envio and not m.pedidos]
 
 
-def avisos_de_contenido(conn: psycopg.Connection[Any], nombres: dict[str, str], hoy: date | None = None) -> list[AvisoContenido]:
+def avisos_de_contenido(conn: psycopg.Connection[Any], nombres: dict[str, str], hoy: date | None = None,
+                        fallido: Callable[[str | None], bool] | None = None) -> list[AvisoContenido]:
     """Los avisos de contenido que falta, SIN cambiar nada. Tocan viernes y sabado, una vez por semana, a cada cliente activo
     y con el periodo vigente cuyo proximo envio NO se pueda armar todavia (DF3-78); lista sus mazos por debajo de un envio
     completo, o dice que no le queda nada. `nombres`: alias -> nombre del mazo."""
@@ -1393,9 +1424,9 @@ def avisos_de_contenido(conn: psycopg.Connection[Any], nombres: dict[str, str], 
         if not esta_cubierto(_vence_el(conn, cid), dia) or _aviso_registrado(conn, cid, TIPO_AVISO_CONTENIDO, semana):
             continue
         cli = conn.execute("SELECT codigo, nombre, email, oraciones_por_lote FROM clientes WHERE id = %s", (cid,)).fetchone()
-        if _partes_semanales(conn, cid, cli["oraciones_por_lote"]):
+        if _partes_semanales(conn, cid, cli["oraciones_por_lote"], fallido):
             continue  # la semana que viene ya esta cubierta
-        mazos = _mazos(conn, cid)
+        mazos = _mazos(conn, cid, fallido)
         detalle = _detalle_de_contenido(mazos, cli["oraciones_por_lote"], nombres)
         if not detalle:
             continue

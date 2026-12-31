@@ -15,24 +15,29 @@ El cuerpo del correo no se guarda ni se registra en logs.
 """
 from __future__ import annotations
 
+import hashlib
 import html as html_lib
 import logging
 import os
 import re
+import tempfile
 import unicodedata
 from collections.abc import Callable
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import psycopg
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import UploadFile
 
 from anki_pipeline import config
-from service import antivirus, links, repo, settings
+from service import antivirus, links, pending, repo, settings
 from service.negocio import _base_o_503
-from service.pedidos import crear_peticion
+from service.pedidos import crear_peticion, crear_peticion_audio
 from service.security import require_api_key
 
 log = logging.getLogger("anki.service")
@@ -40,6 +45,7 @@ log = logging.getLogger("anki.service")
 ORACIONES = settings.CLIENT_SENTENCES  # E3: las que pide la linea (siempre es material de un cliente)
 MAX_COMANDOS = 5           # lineas de enlace que se dan para copiar
 MAX_ENLACES_POR_CORREO = 10  # enlaces de un correo que se intentan pedir solos
+MAX_AUDIOS_POR_CORREO = 5    # audios adjuntos de un correo que se piden solos (DF3-86)
 MAX_EXTRACTO = 600
 RECIBIDO = "recibido"   # correo que le toca al cliente
 PEDIR_AUDIO = "pedir_audio"
@@ -47,6 +53,7 @@ MAZO_CLASE = "aula"     # el contenido de clase no lo pide el cliente: solo se a
 HUECO_MAZO = "MAZO"     # el bot la rechaza tal cual, asi el operador tiene que cambiarla
 
 _URL = re.compile(r"""https?://[^\s<>"'()\[\]]+""", re.IGNORECASE)
+_CODIGO = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _CEDULA = re.compile(r"(?<!\d)\d{3}[\s-]?\d{7}[\s-]?\d(?!\d)")
 _CORTE_CITA = re.compile(r"^(el .+ escribi[oó]:|on .+ wrote:|-{2,}\s*(mensaje original|original message|forwarded message).*)$",
                          re.IGNORECASE)
@@ -61,6 +68,7 @@ class CorreoRecibido(BaseModel):
     html: str = Field(default="", max_length=500_000)
     adjuntos: list[str] = Field(default_factory=list, max_length=100)
     automatico: bool = False  # respuesta automatica o rebote: nunca se le contesta
+    sube_audios: bool = False  # el workflow sabe mandar los adjuntos a /contenido/audio (DF3-86)
 
 
 @dataclass(frozen=True)
@@ -184,12 +192,20 @@ def _pedir_solos(urls: list[str], codigo: str, mazo: str, pedir: Pedir) -> tuple
     return frases, a_mano[:MAX_COMANDOS] + descartes
 
 
+def _linea_de_audio(codigo: str, adjunto: str, mazo: str | None) -> str:
+    """La linea para pedir a mano un audio adjunto guardado en data\\inbox."""
+    return f"{codigo}__audio{os.path.splitext(adjunto)[1].lower()} {mazo or 'MAZO'} {ORACIONES}"
+
+
 def analizar(
-    correo: CorreoRecibido, cliente: repo.ClienteDeContenido | None, pedir: Pedir | None = None
+    correo: CorreoRecibido, cliente: repo.ClienteDeContenido | None, pedir: Pedir | None = None,
+    subir: list[dict[str, Any]] | None = None,
 ) -> tuple[str, list[str], str | None]:
     """(texto para el operador, lineas para copiar, correo que le toca al cliente: RECIBIDO, PEDIR_AUDIO o None).
 
-    Sin `pedir` no toca nada; con `pedir` (E4) los videos se piden solos si hay mazo y el periodo esta al dia."""
+    Sin `pedir` no toca nada; con `pedir` (E4) los videos se piden solos si hay mazo y el periodo esta al dia. En
+    `subir` (DF3-86) quedan, con las mismas condiciones, los audios adjuntos que n8n debe mandar a POST /contenido/audio:
+    `indice` es su posicion en `adjuntos`."""
     asunto = tapar_cedulas(correo.asunto.strip())[:150] or "(sin asunto)"
     remitente = correo.de.strip()[:120] or "alguien"
     if cliente is None:
@@ -230,8 +246,17 @@ def analizar(
         partes.append("Para pedirlo, manda al bot la línea de abajo (una por mensaje).")
         if len(hallados.youtube) > MAX_COMANDOS:
             partes.append(f"Trae {len(hallados.youtube)} enlaces: te paso {MAX_COMANDOS}; los demás están en el buzón.")
-    if audios:
-        nombre = f"{cliente.codigo}__audio{os.path.splitext(audios[0])[1].lower()}"
+    if audios and subir is not None and mazo and not cliente.periodo_vencido:
+        indices = [i for i, a in enumerate(correo.adjuntos)
+                   if os.path.splitext(a)[1].lower() in settings.AUDIO_EXTENSIONS]
+        subir += [{"indice": i, "cliente": cliente.codigo, "mazo": mazo,
+                   "linea": _linea_de_audio(cliente.codigo, correo.adjuntos[i], mazo)} for i in indices[:MAX_AUDIOS_POR_CORREO]]
+        partes.append(f"Trae audio adjunto ({', '.join(audios[:3])[:200]}): lo pido solo; la confirmación llega aparte.")
+        if len(audios) > MAX_AUDIOS_POR_CORREO:
+            partes.append(f"Trae {len(audios)} audios: pido {MAX_AUDIOS_POR_CORREO}; los demás están en el buzón.")
+    elif audios:
+        linea = _linea_de_audio(cliente.codigo, audios[0], mazo)
+        nombre = linea.split()[0]
         comandos.append(f"{nombre} {elegido} {ORACIONES}")
         partes.append(f"Trae audio adjunto ({', '.join(audios[:3])[:200]}): guárdalo en data\\inbox como {nombre} "
                       "y manda al bot esa línea.")
@@ -286,7 +311,9 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
                 raise NoPedido("error inesperado; mira la terminal del servicio.") from exc
             return nueva.pedido.pedido_id
 
-        texto, comandos, toca = analizar(cuerpo, cliente, pedir if cliente else None)
+        subir: list[dict[str, Any]] = []
+        texto, comandos, toca = analizar(cuerpo, cliente, pedir if cliente else None,
+                                         subir if cuerpo.sube_audios else None)
         acuse = None
         if toca and cliente is not None:
             with _base_o_503(), connect() as conn:
@@ -302,6 +329,62 @@ def crear_router(connect: Callable[[], AbstractContextManager[psycopg.Connection
                     "texto": repo.con_pie_de_soporte(conn, repo.mensaje(conn, clave, cliente.nombre), soporte),
                     "soporte": soporte,
                 }
-        return {"texto": texto, "comandos": comandos, "acuse": acuse}
+        return {"texto": texto, "comandos": comandos, "acuse": acuse, "subir": subir}
+
+    @router.post("/audio")
+    async def audio_adjunto(request: Request) -> dict[str, Any]:
+        """Un audio que un cliente adjunto en un correo (DF3-86), en un formulario `file`, `cliente`, `mazo`. Crea su
+        peticion y encola la transcripcion. Si no se puede, 200 con el motivo y la linea para pedirlo a mano."""
+        limite = settings.max_upload_bytes()
+        declarado = request.headers.get("content-length", "")
+        demasiado = f"El archivo supera el maximo de {limite // (1024 * 1024)} MB."
+        if declarado.isdigit() and int(declarado) > limite + settings.UPLOAD_OVERHEAD_BYTES:
+            raise HTTPException(status_code=413, detail=demasiado)
+        form = await request.form(max_files=1, max_fields=5)
+        temporal: Path | None = None
+        try:
+            archivo = form.get("file")
+            cliente, mazo = str(form.get("cliente") or ""), str(form.get("mazo") or "")
+            if not isinstance(archivo, UploadFile) or not _CODIGO.match(cliente) or mazo not in config.DECKS:
+                raise HTTPException(status_code=422, detail="Faltan 'file', 'cliente' o 'mazo'.")
+            nombre = pending.clean_name(archivo.filename) or "audio"
+            extension = os.path.splitext(nombre)[1].lower()
+            if extension not in settings.AUDIO_EXTENSIONS:
+                raise HTTPException(status_code=422, detail=f"Extension no permitida ({extension or 'sin extension'}).")
+            huella, total = hashlib.sha256(), 0
+            with tempfile.NamedTemporaryFile(prefix="adjunto_", suffix=extension, delete=False) as salida:
+                temporal = Path(salida.name)
+                while trozo := await archivo.read(1024 * 1024):
+                    total += len(trozo)
+                    if total > limite:
+                        raise HTTPException(status_code=413, detail=demasiado)
+                    huella.update(trozo)
+                    salida.write(trozo)
+            if total == 0:
+                raise HTTPException(status_code=422, detail="El archivo esta vacio.")
+            return await run_in_threadpool(_pedir_audio, request, temporal, nombre, huella.hexdigest(), cliente, mazo)
+        finally:
+            await form.close()
+            if temporal:
+                temporal.unlink(missing_ok=True)
+
+    def _pedir_audio(request: Request, temporal: Path, nombre: str, huella: str, cliente: str, mazo: str) -> dict[str, Any]:
+        try:
+            nueva = crear_peticion_audio(
+                connect, request.app.state.store, request.app.state.worker, archivo=temporal, nombre=nombre,
+                huella=huella, cliente=cliente, deck=mazo, n_sentences=ORACIONES,
+                limite_diario=settings.MAX_LINKS_PER_DAY)
+        except repo.PedidoRepetido as exc:
+            return {"texto": f"↩️ «{nombre}»: {exc}", "comandos": []}
+        except (repo.LimiteDiario, repo.ClienteNoExiste, repo.ClienteNoActivo, antivirus.AntivirusError, ValueError) as exc:
+            linea = _linea_de_audio(cliente, nombre, mazo)
+            return {"texto": (f"✋ No pedí «{nombre}»: {exc}\nPara pedirlo a mano, guárdalo en data\\inbox como "
+                              f"{linea.split()[0]} y manda al bot la línea de abajo."),
+                    "comandos": [linea]}
+        p = nueva.pedido
+        return {"texto": (f"📥 Petición {p.pedido_id} creada: audio «{nombre}» de {p.nombre} ({p.codigo}), "
+                          f"mazo {config.DECKS[p.deck_alias]}.\nTranscribiendo: el .txt te llega aquí cuando le toque. "
+                          "Si no la vas a procesar, manda su «descartar»."),
+                "comandos": [f"descartar {p.pedido_id}"]}
 
     return router

@@ -234,6 +234,29 @@ def descargar_runner(job: Job, store: JobStore, stage_runner: StageRunner = run_
             leftover.unlink(missing_ok=True)
 
 
+def adjunto_runner(job: Job, store: JobStore, stage_runner: StageRunner = run_stage,
+                   scanner: Callable[[Path], str] = antivirus.scan_file) -> str:
+    """Audio que un cliente adjunto en un correo (DF3-86): lo analiza (si el interruptor lo pide) y lo transcribe.
+
+    El audio se borra siempre al terminar.
+    """
+    folder = store.job_dir(job.job_id)
+    audio = folder / (job.input_file or "")
+    try:
+        if not job.input_file or not audio.is_file():
+            raise JobError("El trabajo no tiene archivo de entrada.")
+        try:
+            provider = scanner(audio)
+        except antivirus.AntivirusError as exc:
+            raise JobError(f"Antivirus: {exc}") from exc
+        with open(folder / "log.txt", "a", encoding="utf-8") as fh:
+            fh.write(f"[antivirus] proveedor: {provider}" + (" (sin analisis)" if provider == antivirus.OFF else "") + "\n")
+        return transcribir_runner(job, store, stage_runner)
+    finally:
+        if job.input_file:
+            audio.unlink(missing_ok=True)
+
+
 def armar_runner(job: Job, store: JobStore, stage_runner: StageRunner = run_stage) -> str:
     """Genera los audios (Kokoro) y arma el .apkg. Devuelve el nombre del .apkg dentro de la carpeta del trabajo."""
     folder = store.job_dir(job.job_id)

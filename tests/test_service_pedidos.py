@@ -182,6 +182,32 @@ def test_el_fallo_trae_la_linea_para_reenviarlo(api, conn):  # noqa: F811
     assert turno(api)[0]["mensaje"].endswith(f"manda al bot:\n{URL} cristofer podcast 100")
 
 
+def test_una_peticion_fallida_no_retiene_el_txt_de_las_siguientes(api, conn):  # noqa: F811
+    cliente(conn)
+    a = pedir(api).json()
+    almacen(api).update(a["job_id"], status=FAILED, error="No se detecto voz.")
+    b = pedir(api, url=OTRA).json()
+    assert b["en_turno"] is True
+    transcrito(api, b["job_id"])
+    assert [(p["pedido_id"], p["estado"]) for p in turno(api)] == [(b["pedido_id"], "listo"), (a["pedido_id"], "fallido")]
+    assert entregado(api, b["pedido_id"]).status_code == 200
+    assert contenidos(conn)[1]["titulo"] == "cristofer__bank_loans"
+    assert [(p["pedido_id"], p["estado"]) for p in turno(api)] == [(a["pedido_id"], "fallido")]  # sigue abierta
+
+
+def test_la_fallida_reenviada_espera_a_la_que_ya_tiene_el_operador(api, conn):  # noqa: F811
+    cliente(conn)
+    a = pedir(api).json()
+    almacen(api).update(a["job_id"], status=FAILED, error="No se pudo descargar.")
+    b = pedir(api, url=OTRA).json()
+    transcrito(api, b["job_id"])
+    assert entregado(api, b["pedido_id"]).status_code == 200
+    de_nuevo = pedir(api).json()
+    assert (de_nuevo["pedido_id"], de_nuevo["en_turno"]) == (a["pedido_id"], False)
+    transcrito(api, de_nuevo["job_id"])
+    assert turno(api) == []
+
+
 def test_descartar_quita_la_peticion_y_deja_pasar_la_siguiente(api, conn):  # noqa: F811
     cliente(conn)
     a = pedir(api).json()

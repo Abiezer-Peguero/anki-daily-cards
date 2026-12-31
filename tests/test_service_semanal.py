@@ -108,6 +108,18 @@ def test_no_salta_de_mazo_mientras_al_anterior_le_quedan_enlaces_por_procesar(co
     assert semanal(conn, cid, LUNES).deck_alias == "podcast"
 
 
+def test_un_enlace_fallido_no_frena_el_envio_semanal(api, conn):  # noqa: F811
+    cid = nuevo(conn)
+    mio(conn, cid, 10, "movies", 5)
+    a = pedir(api, URL, deck="movies").json()
+    con_llegada(conn, a["pedido_id"], 4)
+    mio(conn, cid, 60, "podcast", 3)
+    url = "/clientes/cristofer/lote"
+    assert api.post(url, headers=HEADERS).json()["lote"] is None  # aun transcribiendo: se espera
+    api.app.state.store.update(a["job_id"], status=FAILED, error="sin voz")
+    assert api.post(url, headers=HEADERS).json()["lote"]["deck_alias"] == "podcast"
+
+
 # ------------------------------------------------------------------ los .txt
 def test_los_txt_salen_de_uno_en_uno_hasta_juntar_un_envio(api, conn):  # noqa: F811
     cliente(conn, n=60)
@@ -169,6 +181,18 @@ def test_sin_nada_tambien_avisa_y_con_enlaces_pendientes_solo_al_operador(conn):
     repo.crear_contenido(conn, cliente_id=cid, titulo="x", origen="enlace", enlace=URL, deck_alias="podcast")
     (a,) = avisos(conn, VIERNES)
     assert (a.email, a.texto) == (None, None) and a.detalle == ["Movies: tienes 10 de 60 (faltan 50)"]
+
+
+def test_con_un_enlace_fallido_el_aviso_tambien_le_llega_al_cliente(api, conn, monkeypatch):  # noqa: F811
+    nuevo(conn)
+    a = pedir(api, URL, deck="podcast").json()
+    monkeypatch.setattr(repo, "_hoy", lambda c: VIERNES)
+    r = api.get("/avisos/contenido", headers=HEADERS).json()["avisos"]
+    assert r == []  # con la peticion viva y sin nada mas, no hay detalle que mandar
+    api.app.state.store.update(a["job_id"], status=FAILED, error="sin voz")
+    (aviso,) = api.get("/avisos/contenido", headers=HEADERS).json()["avisos"]
+    assert aviso["correo"]["email"] == "cristofer@example.com"
+    assert aviso["operador"] == "Cliente cristofer (cristofer): No te queda contenido por enviar."
 
 
 def test_con_un_envio_completo_no_hay_aviso(conn):  # noqa: F811

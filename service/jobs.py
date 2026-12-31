@@ -88,6 +88,11 @@ class JobStore:
             job = self._jobs.get(job_id)
             return replace(job) if job else None
 
+    def fallo(self, job_id: str | None) -> bool:
+        """Si ese trabajo fallo, o ya no esta."""
+        job = self.get(job_id) if job_id else None
+        return job is None or job.status == FAILED
+
     def all_jobs(self) -> list[Job]:
         """Copia de todos los trabajos conocidos (en cualquier estado), sin orden garantizado."""
         with self._lock:

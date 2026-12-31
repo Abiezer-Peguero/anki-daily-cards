@@ -24,7 +24,7 @@ from typing import Iterable
 from service.jobs import QUEUED, RUNNING, SUCCEEDED, Job
 
 MAX_NAME_CHARS = 200
-TRANSCRIPT_KINDS = ("transcribir", "descargar")  # trabajos que producen una transcripcion
+TRANSCRIPT_KINDS = ("transcribir", "descargar", "adjunto")  # trabajos que producen una transcripcion
 MAX_CANDIDATES = 10  # cuantos nombres se listan cuando hay varias pendientes sin pista
 _CLIENT_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")  # mismo formato que client_ref
 

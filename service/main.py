@@ -76,6 +76,7 @@ RESULT_INFO = {
     "armar": ("application/octet-stream", "mazo_{id}.apkg"),
     "transcribir": ("text/plain; charset=utf-8", "transcripcion_{id}.txt"),
     "descargar": ("text/plain; charset=utf-8", "transcripcion_{id}.txt"),
+    "adjunto": ("text/plain; charset=utf-8", "transcripcion_{id}.txt"),
 }
 
 _UNSAFE_NAME_CHARS = re.compile(r"[^A-Za-z0-9_-]")
@@ -250,11 +251,13 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
                start_worker: bool = True,
                telegram_client: Callable[[str], telegram.TelegramClient] | None = None,
                db_connect: Callable[[], AbstractContextManager[psycopg.Connection]] | None = None,
-               backups: bool = False) -> FastAPI:
+               backups: bool = False,
+               avisar: Callable[[str], None] | None = None) -> FastAPI:
     """Fabrica de la app. Los argumentos existen para poder probarla con un store y un runner falsos.
 
     `db_connect` abre una conexion corta a Postgres (DF3-26); por defecto `service.db.connect`.
     `backups` enciende el respaldo automatico de la base (DF3-81): solo lo hace la app real, nunca las pruebas.
+    `avisar` manda un mensaje al operador cuando falla una peticion (DF3-87): tambien solo en la app real.
     """
     connect = db_connect or db.connect
 
@@ -263,7 +266,9 @@ def create_app(store: JobStore | None = None, runners: dict[str, Runner] | None 
         app.state.store = store or JobStore(settings.jobs_dir())
         app.state.worker = Worker(app.state.store, runners or {"armar": pipeline.armar_runner,
                                                               "transcribir": pipeline.transcribir_runner,
-                                                              "descargar": pipeline.descargar_runner})
+                                                              "descargar": pipeline.descargar_runner,
+                                                              "adjunto": pipeline.adjunto_runner},
+                                  al_fallar=(lambda job: pedidos.avisar_fallo(connect, avisar, job)) if avisar else None)
         if start_worker:
             app.state.worker.start()
         vigilante = _start_backups(app.state.store, connect) if backups else None
@@ -543,4 +548,4 @@ def _setup_logging() -> None:
 
 _setup_logging()
 settings.load_env()
-app = create_app(backups=True)
+app = create_app(backups=True, avisar=respaldo.avisar)

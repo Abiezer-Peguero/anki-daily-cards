@@ -22,9 +22,10 @@ _STOP = object()
 
 
 class Worker:
-    def __init__(self, store: JobStore, runners: dict[str, Runner]):
+    def __init__(self, store: JobStore, runners: dict[str, Runner], al_fallar: Callable[[Job], None] | None = None):
         self.store = store
         self.runners = runners
+        self.al_fallar = al_fallar
         self._queue: queue.Queue = queue.Queue()
         self._thread: threading.Thread | None = None
 
@@ -58,12 +59,22 @@ class Worker:
                 raise JobError(f"No hay un runner para el tipo de trabajo {job.kind!r}.")
             result = runner(job, self.store)
         except JobError as exc:
-            self.store.update(job_id, status=FAILED, error=str(exc), finished_at=utcnow_iso())
+            fallido = self.store.update(job_id, status=FAILED, error=str(exc), finished_at=utcnow_iso())
             log.warning("trabajo %s: fallo: %s", job_id, exc)
+            self._contar_fallo(fallido)
         except Exception as exc:  # noqa: BLE001  (el worker nunca debe morir por un trabajo)
-            self.store.update(job_id, status=FAILED, finished_at=utcnow_iso(),
-                              error=f"Error inesperado: {type(exc).__name__}: {exc}")
+            fallido = self.store.update(job_id, status=FAILED, finished_at=utcnow_iso(),
+                                        error=f"Error inesperado: {type(exc).__name__}: {exc}")
             log.exception("trabajo %s: error inesperado", job_id)
+            self._contar_fallo(fallido)
         else:
             self.store.update(job_id, status=SUCCEEDED, result_file=result, finished_at=utcnow_iso())
             log.info("trabajo %s: termino bien", job_id)
+
+    def _contar_fallo(self, job: Job) -> None:
+        if self.al_fallar is None:
+            return
+        try:
+            self.al_fallar(job)
+        except Exception:  # noqa: BLE001  (un aviso que no sale no detiene la cola)
+            log.exception("trabajo %s: no se pudo avisar del fallo", job.job_id)

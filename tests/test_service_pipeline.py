@@ -3,7 +3,7 @@ import sys
 
 import pytest
 
-from service import pipeline, settings
+from service import antivirus, pipeline, settings
 from service.jobs import JobStore
 from service.worker import JobError
 
@@ -230,3 +230,39 @@ def test_transcribir_runner_needs_an_input_file(tmp_path):
     job = store.create("transcribir")
     with pytest.raises(JobError, match="no tiene archivo de entrada"):
         pipeline.transcribir_runner(job, store, stage_runner=lambda cmd, log, t: 0)
+
+
+# ------------------------------------------------------------------ audio adjunto (DF3-86)
+def trabajo_adjunto(tmp_path):
+    store = JobStore(tmp_path)
+    job = store.create("adjunto", input_file="entrada.mp3", language="en")
+    audio = store.job_dir(job.job_id) / "entrada.mp3"
+    audio.write_bytes(b"audio")
+    return store, job, audio
+
+
+def test_adjunto_runner_analiza_antes_de_transcribir_y_borra_el_audio(tmp_path):
+    store, job, audio = trabajo_adjunto(tmp_path)
+    orden = []
+
+    def etapa(cmd, log_path, timeout_s):
+        orden.append("transcribir")
+        (audio.parent / "entrada.txt").write_text("hello\n", encoding="utf-8")
+        return 0
+
+    nombre = pipeline.adjunto_runner(job, store, stage_runner=etapa,
+                                     scanner=lambda ruta: orden.append("antivirus") or "virustotal")
+    assert orden == ["antivirus", "transcribir"] and (audio.parent / nombre).read_text(encoding="utf-8") == "hello\n"
+    assert not audio.exists()
+    assert "[antivirus] proveedor: virustotal" in (audio.parent / "log.txt").read_text(encoding="utf-8")
+
+
+def test_adjunto_runner_con_un_audio_malicioso_no_transcribe_y_lo_borra(tmp_path):
+    store, job, audio = trabajo_adjunto(tmp_path)
+
+    def malo(ruta):
+        raise antivirus.AntivirusError("archivo malicioso")
+
+    with pytest.raises(JobError, match="Antivirus: archivo malicioso"):
+        pipeline.adjunto_runner(job, store, stage_runner=lambda *a: pytest.fail("no debe transcribir"), scanner=malo)
+    assert not audio.exists()
